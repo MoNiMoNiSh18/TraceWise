@@ -2,7 +2,9 @@ from fastapi import FastAPI
 
 from app.core.config import settings
 from app.api.v1.health import router as health_router
-
+from app.api.v1.ingestion import router as ingestion_router
+from app.api.v1.telemetry_query import router as telemetry_query_router
+from app.api.v1.anomalies import router as anomalies_router
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -17,6 +19,20 @@ app.include_router(
     tags=["Health"]
 )
 
+app.include_router(
+    ingestion_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    telemetry_query_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    anomalies_router,
+    prefix=settings.API_V1_PREFIX,
+)
 
 @app.get("/")
 def root():
