@@ -18,6 +18,8 @@ DEV_SCOPES = [
     "traces:read",
     "anomalies:read",
     "anomalies:write",
+    "incidents:read",
+    "incidents:write",
 ]
 
 

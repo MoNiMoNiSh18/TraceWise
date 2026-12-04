@@ -1,10 +1,17 @@
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
+from app.models.intelligence import (
+    Anomaly,
+    Evidence,
+    Incident,
+    RootCauseCandidate,
+)
 from app.main import app
 from app.database.session import SessionLocal
 from app.models.identity import Organization
@@ -93,6 +100,10 @@ def ingestion_setup():
                 "logs:read",
                 "metrics:read",
                 "traces:read",
+                "anomalies:read",
+                "anomalies:write",
+                "incidents:read",
+                "incidents:write",
                 ],
     )
 
@@ -132,7 +143,31 @@ def ingestion_setup():
     finally:
         # Remove telemetry created by this test.
         service_ids = [service.id, second_service.id]
-
+        organization_ids = [organization.id,second_organization.id,]
+          
+        db.execute(
+              delete(Evidence).where(
+                  Evidence.organization_id.in_(organization_ids)
+              )
+          )
+          
+        db.execute(
+              delete(RootCauseCandidate).where(
+                  RootCauseCandidate.organization_id.in_(organization_ids)
+              )
+          )
+          
+        db.execute(
+              delete(Incident).where(
+                  Incident.organization_id.in_(organization_ids)
+              )
+          )
+          
+        db.execute(
+              delete(Anomaly).where(
+                  Anomaly.organization_id.in_(organization_ids)
+              )
+          )     
         db.execute(
             delete(LogEvent).where(
                 LogEvent.service_id.in_(service_ids)
@@ -188,6 +223,211 @@ def ingestion_setup():
         db.commit()
         db.close()
 
+ 
+
+
+def test_incident_correlation_and_idempotency(ingestion_setup):
+    client = ingestion_setup["client"]
+    db = ingestion_setup["db"]
+    service = ingestion_setup["service"]
+    organization = ingestion_setup["organization"]
+    raw_key = ingestion_setup["raw_key"]
+
+    now = datetime.now(timezone.utc)
+
+    anomalies = [
+        Anomaly(
+            organization_id=organization.id,
+            environment_id=service.environment_id,
+            service_id=service.id,
+            anomaly_type="METRIC_DEVIATION",
+            severity="LOW",
+            score=0.40,
+            summary="Latency increased",
+            detected_at=now - timedelta(minutes=9),
+            details={"metric_name": "latency"},
+        ),
+        Anomaly(
+            organization_id=organization.id,
+            environment_id=service.environment_id,
+            service_id=service.id,
+            anomaly_type="METRIC_DEVIATION",
+            severity="HIGH",
+            score=0.80,
+            summary="Error rate increased",
+            detected_at=now - timedelta(minutes=6),
+            details={"metric_name": "error_rate"},
+        ),
+        Anomaly(
+            organization_id=organization.id,
+            environment_id=service.environment_id,
+            service_id=service.id,
+            anomaly_type="METRIC_DEVIATION",
+            severity="MEDIUM",
+            score=0.60,
+            summary="Throughput decreased",
+            detected_at=now - timedelta(minutes=3),
+            details={"metric_name": "throughput"},
+        ),
+    ]
+
+    db.add_all(anomalies)
+    db.commit()
+
+    headers = {"X-API-Key": raw_key}
+
+    payload = {
+        "service_id": str(service.id),
+        "lookback_minutes": 30,
+        "correlation_window_minutes": 10,
+        "min_anomalies": 2,
+    }
+
+    response = client.post(
+        "/api/v1/incidents/correlate",
+        json=payload,
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    result = response.json()
+
+    assert result["created"] == 1
+    assert result["skipped_insufficient_anomalies"] == 0
+    assert result["incidents"][0]["severity"] == "HIGH"
+    assert result["incidents"][0]["evidence_count"] == 3
+
+    incident_id = result["incidents"][0]["id"]
+
+    db.expire_all()
+
+    evidence = db.scalars(
+        select(Evidence).where(
+            Evidence.incident_id == UUID(incident_id)
+        )
+    ).all()
+
+    assert len(evidence) == 3
+
+    # A repeated request must not create duplicate incidents.
+    repeated_response = client.post(
+        "/api/v1/incidents/correlate",
+        json=payload,
+        headers=headers,
+    )
+
+    assert repeated_response.status_code == 200
+
+    repeated_result = repeated_response.json()
+
+    assert repeated_result["created"] == 0
+    assert repeated_result["skipped_already_correlated"] == 3
+
+    # Verify incident listing and evidence counts.
+    list_response = client.get(
+        "/api/v1/incidents",
+        headers=headers,
+    )
+
+    assert list_response.status_code == 200
+
+    listed = list_response.json()
+
+    assert listed["total"] == 1
+    assert listed["items"][0]["evidence_count"] == 3
+
+
+def test_incident_correlation_skips_single_anomaly(ingestion_setup):
+    client = ingestion_setup["client"]
+    db = ingestion_setup["db"]
+    service = ingestion_setup["service"]
+    organization = ingestion_setup["organization"]
+    raw_key = ingestion_setup["raw_key"]
+
+    anomaly = Anomaly(
+        organization_id=organization.id,
+        environment_id=service.environment_id,
+        service_id=service.id,
+        anomaly_type="METRIC_DEVIATION",
+        severity="MEDIUM",
+        score=0.60,
+        summary="Single unusual metric",
+        detected_at=datetime.now(timezone.utc),
+        details={"metric_name": "latency"},
+    )
+
+    db.add(anomaly)
+    db.commit()
+
+    response = client.post(
+        "/api/v1/incidents/correlate",
+        json={
+            "service_id": str(service.id),
+            "lookback_minutes": 30,
+            "correlation_window_minutes": 10,
+            "min_anomalies": 2,
+        },
+        headers={"X-API-Key": raw_key},
+    )
+
+    assert response.status_code == 200
+
+    result = response.json()
+
+    assert result["created"] == 0
+    assert result["skipped_insufficient_anomalies"] == 1
+    assert result["incidents"] == []
+
+
+def test_incident_endpoints_enforce_scope_and_tenant_access(
+    ingestion_setup,
+):
+    client = ingestion_setup["client"]
+    service = ingestion_setup["service"]
+    second_service = ingestion_setup["second_service"]
+
+    restricted_headers = {
+        "X-API-Key": ingestion_setup["restricted_raw"]
+    }
+
+    # The restricted key does not have incidents:write.
+    write_response = client.post(
+        "/api/v1/incidents/correlate",
+        json={
+            "service_id": str(service.id),
+            "lookback_minutes": 30,
+            "correlation_window_minutes": 10,
+            "min_anomalies": 2,
+        },
+        headers=restricted_headers,
+    )
+
+    assert write_response.status_code == 403
+
+    # The restricted key does not have incidents:read either.
+    read_response = client.get(
+        "/api/v1/incidents",
+        headers=restricted_headers,
+    )
+
+    assert read_response.status_code == 403
+
+    # A fully authorized key still cannot access another tenant's service.
+    cross_tenant_response = client.post(
+        "/api/v1/incidents/correlate",
+        json={
+            "service_id": str(second_service.id),
+            "lookback_minutes": 30,
+            "correlation_window_minutes": 10,
+            "min_anomalies": 2,
+        },
+        headers={
+            "X-API-Key": ingestion_setup["raw_key"]
+        },
+    )
+
+    assert cross_tenant_response.status_code == 404
 
 def test_complete_telemetry_ingestion_and_security(
     ingestion_setup,

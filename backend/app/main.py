@@ -5,6 +5,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.ingestion import router as ingestion_router
 from app.api.v1.telemetry_query import router as telemetry_query_router
 from app.api.v1.anomalies import router as anomalies_router
+from app.api.v1.incidents import router as incidents_router
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -31,6 +32,11 @@ app.include_router(
 
 app.include_router(
     anomalies_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    incidents_router,
     prefix=settings.API_V1_PREFIX,
 )
 

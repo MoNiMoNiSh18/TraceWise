@@ -9,6 +9,7 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    text,
     JSON,
     UniqueConstraint,
     Float,
@@ -113,14 +114,28 @@ class Evidence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "evidence"
 
     __table_args__ = (
-        ForeignKeyConstraint(
-            ["organization_id", "incident_id"],
-            ["incidents.organization_id", "incidents.id"],
-            ondelete="CASCADE",
-            name="fk_evidence_incident_tenant",
+    ForeignKeyConstraint(
+        ["organization_id", "incident_id"],
+        ["incidents.organization_id", "incidents.id"],
+        ondelete="CASCADE",
+        name="fk_evidence_incident_tenant",
+    ),
+    Index(
+        "ix_evidence_incident_time",
+        "incident_id",
+        "observed_at",
+    ),
+    Index(
+        "uq_evidence_anomaly_source",
+        "organization_id",
+        "source_type",
+        "source_id",
+        unique=True,
+        postgresql_where=text(
+            "source_type = 'ANOMALY' AND source_id IS NOT NULL"
         ),
-        Index("ix_evidence_incident_time", "incident_id", "observed_at"),
-    )
+    ),
+)
 
     organization_id: Mapped[UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
