@@ -60,6 +60,8 @@ def grant_dev_scopes():
             "anomalies:write",
             "incidents:read",
             "incidents:write",
+            "dependencies:read",
+            "dependencies:write",
         }
 
         existing_scopes = set(api_key.scopes or [])

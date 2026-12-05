@@ -144,35 +144,75 @@ class ServiceDependency(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __table_args__ = (
         ForeignKeyConstraint(
-            ["organization_id", "source_service_id"],
-            ["services.organization_id", "services.id"],
+            [
+                "organization_id",
+                "environment_id",
+                "source_service_id",
+            ],
+            [
+                "services.organization_id",
+                "services.environment_id",
+                "services.id",
+            ],
             ondelete="CASCADE",
-            name="fk_dependency_source_tenant",
+            name="fk_dependency_source_environment",
         ),
         ForeignKeyConstraint(
-            ["organization_id", "target_service_id"],
-            ["services.organization_id", "services.id"],
+            [
+                "organization_id",
+                "environment_id",
+                "target_service_id",
+            ],
+            [
+                "services.organization_id",
+                "services.environment_id",
+                "services.id",
+            ],
             ondelete="CASCADE",
-            name="fk_dependency_target_tenant",
+            name="fk_dependency_target_environment",
         ),
         UniqueConstraint(
-            "organization_id", "source_service_id", "target_service_id",
-            name="uq_service_dependency"
+            "organization_id",
+            "environment_id",
+            "source_service_id",
+            "target_service_id",
+            name="uq_service_dependency",
         ),
         CheckConstraint(
             "source_service_id <> target_service_id",
-            name="no_self_dependency"
+            name="no_self_dependency",
         ),
     )
 
     organization_id: Mapped[UUID] = mapped_column(
-        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
     )
-    source_service_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    target_service_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+
+    environment_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=False,
+    )
+
+    source_service_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=False,
+    )
+
+    target_service_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=False,
+    )
+
     dependency_type: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="calls", server_default="calls"
+        String(50),
+        nullable=False,
+        default="calls",
+        server_default="calls",
     )
+
     discovered_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
     )

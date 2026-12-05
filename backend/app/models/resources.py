@@ -18,7 +18,8 @@ from app.models.common import UUIDPrimaryKeyMixin, TimestampMixin
 
 class Environment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "environments"
-
+   
+    
     __table_args__ = (
         UniqueConstraint(
             "organization_id", "name", name="uq_environment_org_name"
@@ -40,7 +41,6 @@ class Environment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class Service(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "services"
-
     __table_args__ = (
         UniqueConstraint(
             "organization_id",
@@ -48,9 +48,20 @@ class Service(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "name",
             name="uq_service_org_environment_name",
         ),
+        
         UniqueConstraint(
-            "organization_id", "id", name="uq_service_org_id"
+            "organization_id",
+            "id",
+            name="uq_service_org_id",
         ),
+        
+        UniqueConstraint(
+            "organization_id",
+            "environment_id",
+            "id",
+            name="uq_service_org_environment_id",
+        ),
+    
         ForeignKeyConstraint(
             ["organization_id", "environment_id"],
             ["environments.organization_id", "environments.id"],
