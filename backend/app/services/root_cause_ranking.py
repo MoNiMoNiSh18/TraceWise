@@ -1,0 +1,390 @@
+from collections import defaultdict
+from datetime import timedelta
+from uuid import UUID
+
+from sqlalchemy import delete, or_, select
+from sqlalchemy.orm import Session
+
+from app.models.intelligence import Anomaly, Evidence, Incident, RootCauseCandidate
+from app.models.resources import APIKey, Service
+from app.models.telemetry import ServiceDependency
+
+
+SEVERITY_RANK = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+RANKING_WEIGHTS = {
+    "temporal_precedence": 0.25,
+    "dependency_relevance": 0.35,
+    "anomaly_severity": 0.25,
+    "evidence_coverage": 0.15,
+}
+RANKING_METHOD = "deterministic_weighted_heuristic_v1"
+
+
+class IncidentNotFound(Exception):
+    """Incident is not available within the API key's permitted scope."""
+
+
+class InvestigationNotReady(Exception):
+    """Incident does not yet contain usable anomaly evidence."""
+
+
+def calculate_candidate_factors(
+    anomalies: list[Anomaly],
+    global_first_seen,
+    global_last_seen,
+    impacted_service_ids: set[UUID],
+    dependency_edges: list[ServiceDependency],
+    service_id: UUID,
+) -> dict[str, float]:
+    """Calculate transparent, normalized factors for one service."""
+
+    first_seen = min(item.detected_at for item in anomalies)
+    span_seconds = max(
+        (global_last_seen - global_first_seen).total_seconds(),
+        0.0,
+    )
+
+    if span_seconds == 0:
+        temporal_score = 1.0
+    else:
+        elapsed = max(
+            (first_seen - global_first_seen).total_seconds(),
+            0.0,
+        )
+        temporal_score = max(0.0, min(1.0, 1.0 - elapsed / span_seconds))
+
+    severity_score = max(
+        SEVERITY_RANK.get(item.severity, 1) / 4.0
+        for item in anomalies
+    )
+    evidence_score = min(len(anomalies) / 3.0, 1.0)
+
+    # Direction: source calls target. A target directly called by an
+    # impacted service receives the strongest topology relevance.
+    if service_id in impacted_service_ids:
+        dependency_score = 0.5
+    else:
+        is_called_dependency = any(
+            edge.source_service_id in impacted_service_ids
+            and edge.target_service_id == service_id
+            for edge in dependency_edges
+        )
+        is_dependent_caller = any(
+            edge.target_service_id in impacted_service_ids
+            and edge.source_service_id == service_id
+            for edge in dependency_edges
+        )
+        if is_called_dependency:
+            dependency_score = 1.0
+        elif is_dependent_caller:
+            dependency_score = 0.6
+        else:
+            dependency_score = 0.4
+
+    return {
+        "temporal_precedence": round(temporal_score, 4),
+        "dependency_relevance": round(dependency_score, 4),
+        "anomaly_severity": round(severity_score, 4),
+        "evidence_coverage": round(evidence_score, 4),
+    }
+
+
+def calculate_candidate_score(factors: dict[str, float]) -> float:
+    """Return a weighted score between 0 and 1, not a causal probability."""
+    return round(
+        sum(factors[name] * weight for name, weight in RANKING_WEIGHTS.items()),
+        4,
+    )
+
+
+def investigate_incident(
+    db: Session,
+    api_key: APIKey,
+    incident_id: UUID,
+    pre_window_minutes: int = 10,
+    post_window_minutes: int = 30,
+) -> dict:
+    if pre_window_minutes < 0 or post_window_minutes < 0:
+        raise ValueError("Investigation windows cannot be negative")
+
+    incident_filters = [
+        Incident.id == incident_id,
+        Incident.organization_id == api_key.organization_id,
+    ]
+    if api_key.environment_id is not None:
+        incident_filters.append(
+            Incident.environment_id == api_key.environment_id
+        )
+
+    incident = db.scalar(
+        select(Incident).where(*incident_filters).with_for_update()
+    )
+    if incident is None:
+        raise IncidentNotFound(
+            "Incident not found in the API key's permitted scope"
+        )
+
+    existing_evidence = list(
+        db.scalars(
+            select(Evidence)
+            .where(
+                Evidence.organization_id == api_key.organization_id,
+                Evidence.incident_id == incident.id,
+            )
+            .order_by(Evidence.observed_at.asc(), Evidence.id.asc())
+        ).all()
+    )
+
+    original_anomaly_ids = {
+        item.source_id
+        for item in existing_evidence
+        if item.source_type == "ANOMALY" and item.source_id is not None
+    }
+    if not original_anomaly_ids:
+        raise InvestigationNotReady(
+            "The incident has no anomaly evidence to investigate"
+        )
+
+    original_anomalies = list(
+        db.scalars(
+            select(Anomaly).where(
+                Anomaly.organization_id == api_key.organization_id,
+                Anomaly.environment_id == incident.environment_id,
+                Anomaly.id.in_(original_anomaly_ids),
+            )
+        ).all()
+    )
+    impacted_service_ids = {item.service_id for item in original_anomalies}
+    if not impacted_service_ids:
+        raise InvestigationNotReady(
+            "The incident's anomaly evidence is no longer available"
+        )
+
+    dependency_edges = list(
+        db.scalars(
+            select(ServiceDependency).where(
+                ServiceDependency.organization_id == api_key.organization_id,
+                ServiceDependency.environment_id == incident.environment_id,
+                or_(
+                    ServiceDependency.source_service_id.in_(impacted_service_ids),
+                    ServiceDependency.target_service_id.in_(impacted_service_ids),
+                ),
+            )
+        ).all()
+    )
+
+    candidate_service_ids = set(impacted_service_ids)
+    for edge in dependency_edges:
+        candidate_service_ids.add(edge.source_service_id)
+        candidate_service_ids.add(edge.target_service_id)
+
+    window_start = incident.started_at - timedelta(minutes=pre_window_minutes)
+    window_end = incident.started_at + timedelta(minutes=post_window_minutes)
+
+    related_anomalies = list(
+        db.scalars(
+            select(Anomaly)
+            .where(
+                Anomaly.organization_id == api_key.organization_id,
+                Anomaly.environment_id == incident.environment_id,
+                Anomaly.service_id.in_(candidate_service_ids),
+                or_(
+                    Anomaly.detected_at.between(window_start, window_end),
+                    Anomaly.id.in_(original_anomaly_ids),
+                ),
+            )
+            .order_by(Anomaly.detected_at.asc(), Anomaly.id.asc())
+        ).all()
+    )
+    if not related_anomalies:
+        raise InvestigationNotReady(
+            "No usable anomaly observations were found for this incident"
+        )
+
+    # Reuse original evidence. Nearby observations from connected services
+    # are attached as context and are not mislabeled as original evidence.
+    evidence_by_anomaly_id = {}
+    for item in existing_evidence:
+        if item.source_id is not None and item.source_type in {
+            "ANOMALY",
+            "ANOMALY_CONTEXT",
+        }:
+            evidence_by_anomaly_id.setdefault(item.source_id, item)
+
+    new_context_evidence = []
+    for anomaly in related_anomalies:
+        if anomaly.id in evidence_by_anomaly_id:
+            continue
+        context = Evidence(
+            organization_id=api_key.organization_id,
+            incident_id=incident.id,
+            source_type="ANOMALY_CONTEXT",
+            source_id=anomaly.id,
+            summary=anomaly.summary,
+            observed_at=anomaly.detected_at,
+            payload={
+                "service_id": str(anomaly.service_id),
+                "anomaly_type": anomaly.anomaly_type,
+                "severity": anomaly.severity,
+                "score": anomaly.score,
+                "details": anomaly.details or {},
+                "context_only": True,
+            },
+        )
+        new_context_evidence.append(context)
+        evidence_by_anomaly_id[anomaly.id] = context
+
+    if new_context_evidence:
+        db.add_all(new_context_evidence)
+        db.flush()
+
+    anomalies_by_service = defaultdict(list)
+    for anomaly in related_anomalies:
+        anomalies_by_service[anomaly.service_id].append(anomaly)
+
+    services = list(
+        db.scalars(
+            select(Service).where(
+                Service.organization_id == api_key.organization_id,
+                Service.environment_id == incident.environment_id,
+                Service.id.in_(list(anomalies_by_service.keys())),
+            )
+        ).all()
+    )
+    service_by_id = {service.id: service for service in services}
+
+    global_first_seen = min(item.detected_at for item in related_anomalies)
+    global_last_seen = max(item.detected_at for item in related_anomalies)
+    ranked = []
+
+    for service_id, service_anomalies in anomalies_by_service.items():
+        service = service_by_id.get(service_id)
+        if service is None:
+            continue
+
+        factors = calculate_candidate_factors(
+            anomalies=service_anomalies,
+            global_first_seen=global_first_seen,
+            global_last_seen=global_last_seen,
+            impacted_service_ids=impacted_service_ids,
+            dependency_edges=dependency_edges,
+            service_id=service_id,
+        )
+        score = calculate_candidate_score(factors)
+        evidence_ids = sorted(
+            str(evidence_by_anomaly_id[item.id].id)
+            for item in service_anomalies
+            if item.id in evidence_by_anomaly_id
+        )
+        first_seen = min(item.detected_at for item in service_anomalies)
+        highest_severity = max(
+            service_anomalies,
+            key=lambda item: SEVERITY_RANK.get(item.severity, 1),
+        ).severity
+
+        explanation = (
+            f"{service.name} is ranked using four observable signals. "
+            f"Its earliest related anomaly was detected at {first_seen.isoformat()}; "
+            f"its highest observed severity was {highest_severity}; "
+            f"{len(service_anomalies)} related anomaly observation(s) support "
+            f"this candidate. Factor scores: temporal precedence "
+            f"{factors['temporal_precedence']:.2f}, dependency relevance "
+            f"{factors['dependency_relevance']:.2f}, anomaly severity "
+            f"{factors['anomaly_severity']:.2f}, evidence coverage "
+            f"{factors['evidence_coverage']:.2f}. "
+            "This is a ranked hypothesis, not proof of causation."
+        )
+        ranked.append({
+            "service_id": service_id,
+            "service_name": service.name,
+            "score": score,
+            "evidence_ids": evidence_ids,
+            "explanation": explanation,
+            "first_seen": first_seen,
+        })
+
+    ranked.sort(
+        key=lambda item: (
+            -item["score"],
+            item["first_seen"],
+            str(item["service_id"]),
+        )
+    )
+    if not ranked:
+        raise InvestigationNotReady(
+            "No candidate services with anomaly evidence were found"
+        )
+
+    try:
+        db.execute(
+            delete(RootCauseCandidate).where(
+                RootCauseCandidate.organization_id == api_key.organization_id,
+                RootCauseCandidate.incident_id == incident.id,
+            )
+        )
+        candidates = []
+        for rank, item in enumerate(ranked, start=1):
+            candidate = RootCauseCandidate(
+                organization_id=api_key.organization_id,
+                incident_id=incident.id,
+                service_id=item["service_id"],
+                title=f"Potential root cause: {item['service_name']}",
+                explanation=item["explanation"],
+                confidence_score=item["score"],
+                rank=rank,
+                evidence_ids=item["evidence_ids"],
+            )
+            db.add(candidate)
+            candidates.append(candidate)
+
+        db.commit()
+        for candidate in candidates:
+            db.refresh(candidate)
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "incident_id": incident.id,
+        "candidate_count": len(candidates),
+        "ranking_method": RANKING_METHOD,
+        "candidates": candidates,
+    }
+
+
+def list_root_cause_candidates(
+    db: Session,
+    api_key: APIKey,
+    incident_id: UUID,
+) -> dict:
+    incident_filters = [
+        Incident.id == incident_id,
+        Incident.organization_id == api_key.organization_id,
+    ]
+    if api_key.environment_id is not None:
+        incident_filters.append(
+            Incident.environment_id == api_key.environment_id
+        )
+
+    incident = db.scalar(select(Incident).where(*incident_filters))
+    if incident is None:
+        raise IncidentNotFound(
+            "Incident not found in the API key's permitted scope"
+        )
+
+    candidates = list(
+        db.scalars(
+            select(RootCauseCandidate)
+            .where(
+                RootCauseCandidate.organization_id == api_key.organization_id,
+                RootCauseCandidate.incident_id == incident.id,
+            )
+            .order_by(RootCauseCandidate.rank.asc())
+        ).all()
+    )
+    return {
+        "incident_id": incident.id,
+        "candidate_count": len(candidates),
+        "ranking_method": RANKING_METHOD,
+        "candidates": candidates,
+    }
