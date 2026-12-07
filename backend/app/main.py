@@ -7,6 +7,7 @@ from app.api.v1.telemetry_query import router as telemetry_query_router
 from app.api.v1.anomalies import router as anomalies_router
 from app.api.v1.incidents import router as incidents_router
 from app.api.v1.dependencies import router as dependencies_router
+from app.api.v1.root_causes import router as root_causes_router
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -43,6 +44,11 @@ app.include_router(
 
 app.include_router(
     dependencies_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    root_causes_router,
     prefix=settings.API_V1_PREFIX,
 )
 
