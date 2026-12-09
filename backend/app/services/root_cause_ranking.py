@@ -30,7 +30,11 @@ RANKING_WEIGHTS = {
     "evidence_coverage": 0.15,
 }
 
-RANKING_METHOD = "deterministic_weighted_heuristic_v1"
+RANKING_METHOD = "deterministic_weighted_heuristic_v2"
+
+MIN_TEMPORAL_SPAN_SECONDS = 1.0
+
+CONTEXT_EVIDENCE_WEIGHT = 0.5
 
 
 class IncidentNotFound(Exception):
@@ -48,8 +52,16 @@ def calculate_candidate_factors(
     impacted_service_ids: set[UUID],
     dependency_edges: list[ServiceDependency],
     service_id: UUID,
+    direct_anomaly_ids: set[UUID] | None = None,
 ) -> dict[str, float]:
-    """Calculate four normalized evidence factors for one service."""
+    """Calculate four normalized evidence factors for one service.
+
+    When direct_anomaly_ids is omitted, all supplied anomalies are
+    treated as direct evidence for backward compatibility.
+    """
+
+    if not anomalies:
+        raise ValueError("At least one anomaly is required")
 
     first_seen = min(item.detected_at for item in anomalies)
 
@@ -58,13 +70,16 @@ def calculate_candidate_factors(
         0.0,
     )
 
-    if span_seconds == 0:
-        temporal_score = 1.0
+    # Temporal precedence is neutral when timestamps are effectively
+    # simultaneous. It must not artificially favor every candidate.
+    if span_seconds <= MIN_TEMPORAL_SPAN_SECONDS:
+        temporal_score = 0.5
     else:
         elapsed = max(
             (first_seen - global_first_seen).total_seconds(),
             0.0,
         )
+
         temporal_score = max(
             0.0,
             min(1.0, 1.0 - elapsed / span_seconds),
@@ -75,7 +90,22 @@ def calculate_candidate_factors(
         for item in anomalies
     )
 
-    evidence_score = min(len(anomalies) / 3.0, 1.0)
+    # Count direct evidence fully and contextual evidence at half weight.
+    if direct_anomaly_ids is None:
+        effective_evidence_count = float(len(anomalies))
+    else:
+        direct_count = sum(
+            1 for item in anomalies
+            if item.id in direct_anomaly_ids
+        )
+        contextual_count = len(anomalies) - direct_count
+
+        effective_evidence_count = (
+            direct_count
+            + contextual_count * CONTEXT_EVIDENCE_WEIGHT
+        )
+
+    evidence_score = min(effective_evidence_count / 3.0, 1.0)
 
     # TraceWise convention:
     # source service -> target service means source calls target.
@@ -108,6 +138,41 @@ def calculate_candidate_factors(
         "evidence_coverage": round(evidence_score, 4),
     }
 
+def describe_dependency_relationship(
+    service_id: UUID,
+    impacted_service_ids: set[UUID],
+    dependency_edges: list[ServiceDependency],
+) -> str:
+    """Describe the candidate's relationship to impacted services."""
+
+    if service_id in impacted_service_ids:
+        return "This service has direct anomaly evidence in the incident."
+
+    is_called_dependency = any(
+        edge.source_service_id in impacted_service_ids
+        and edge.target_service_id == service_id
+        for edge in dependency_edges
+    )
+
+    is_dependent_caller = any(
+        edge.target_service_id in impacted_service_ids
+        and edge.source_service_id == service_id
+        for edge in dependency_edges
+    )
+
+    if is_called_dependency:
+        return (
+            "This service is called by an incident-impacted service "
+            "in the configured dependency graph."
+        )
+
+    if is_dependent_caller:
+        return (
+            "This service calls an incident-impacted service "
+            "in the configured dependency graph."
+        )
+
+    return "No direct dependency relationship was identified."
 
 def calculate_candidate_score(
     factors: dict[str, float],
@@ -349,6 +414,7 @@ def investigate_incident(
             impacted_service_ids=impacted_service_ids,
             dependency_edges=dependency_edges,
             service_id=service_id,
+            direct_anomaly_ids=original_anomaly_ids,
         )
 
         score = calculate_candidate_score(factors)
@@ -368,18 +434,70 @@ def investigate_incident(
             key=lambda item: SEVERITY_RANK.get(item.severity, 1),
         ).severity
 
+        direct_count = sum(
+            1 for item in service_anomalies
+            if item.id in original_anomaly_ids
+        )
+
+        context_count = len(service_anomalies) - direct_count
+
+        dependency_description = describe_dependency_relationship(
+            service_id=service_id,
+            impacted_service_ids=impacted_service_ids,
+            dependency_edges=dependency_edges,
+        )
+
+        temporal_span_seconds = (
+            global_last_seen - global_first_seen
+        ).total_seconds()
+
+        if temporal_span_seconds <= MIN_TEMPORAL_SPAN_SECONDS:
+            temporal_description = (
+                "Anomaly timestamps are effectively simultaneous. "
+                "Temporal precedence is neutral and cannot distinguish "
+                "this candidate from other services."
+            )
+        else:
+            temporal_description = (
+                f"Its earliest related anomaly was detected at "
+                f"{first_seen.isoformat()}."
+            )
+
+        evidence_description = (
+            f"Evidence consists of {direct_count} direct incident anomaly(s) "
+            f"and {context_count} contextual anomaly observation(s)."
+        )
+
+        limitations = [
+            "The configured dependency graph does not prove runtime causation."
+        ]
+
+        if direct_count == 0:
+            limitations.append(
+                "This candidate is supported only by contextual evidence."
+            )
+
+        if temporal_span_seconds <= MIN_TEMPORAL_SPAN_SECONDS:
+            limitations.append(
+                "Temporal ordering is inconclusive for this investigation."
+            )
+
         explanation = (
-            f"{service.name} is ranked using four observable signals. "
-            f"Its earliest related anomaly was detected at "
-            f"{first_seen.isoformat()}; its highest observed severity "
-            f"was {highest_severity}; "
-            f"{len(service_anomalies)} related anomaly observation(s) "
-            f"support this candidate. Factor scores: temporal precedence "
-            f"{factors['temporal_precedence']:.2f}, dependency relevance "
-            f"{factors['dependency_relevance']:.2f}, anomaly severity "
-            f"{factors['anomaly_severity']:.2f}, evidence coverage "
+            f"{service.name} is a ranked root-cause hypothesis. "
+            f"{dependency_description} "
+            f"{temporal_description} "
+            f"Its highest observed severity was {highest_severity}. "
+            f"{evidence_description} "
+            f"Factor scores: temporal precedence "
+            f"{factors['temporal_precedence']:.2f}, "
+            f"dependency relevance "
+            f"{factors['dependency_relevance']:.2f}, "
+            f"anomaly severity "
+            f"{factors['anomaly_severity']:.2f}, "
+            f"evidence coverage "
             f"{factors['evidence_coverage']:.2f}. "
-            "This is a ranked hypothesis, not proof of causation."
+            f"Limitations: {' '.join(limitations)} "
+            "The weighted score is a heuristic, not a causal probability."
         )
 
         ranked.append({

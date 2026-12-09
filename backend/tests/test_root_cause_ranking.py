@@ -131,3 +131,86 @@ def test_weighted_score_uses_configured_factors():
     )
 
     assert score == round(expected, 4)
+
+def test_equal_timestamps_produce_neutral_temporal_score():
+    now = datetime.now(timezone.utc)
+
+    factors = calculate_candidate_factors(
+        anomalies=[make_anomaly(now)],
+        global_first_seen=now,
+        global_last_seen=now,
+        impacted_service_ids=set(),
+        dependency_edges=[],
+        service_id=uuid4(),
+    )
+
+    assert factors["temporal_precedence"] == 0.5
+
+
+def test_latest_anomaly_gets_lowest_temporal_score():
+    now = datetime.now(timezone.utc)
+    latest = now + timedelta(minutes=10)
+
+    factors = calculate_candidate_factors(
+        anomalies=[make_anomaly(latest)],
+        global_first_seen=now,
+        global_last_seen=latest,
+        impacted_service_ids=set(),
+        dependency_edges=[],
+        service_id=uuid4(),
+    )
+
+    assert factors["temporal_precedence"] == 0.0
+
+
+def test_contextual_evidence_gets_half_weight():
+    now = datetime.now(timezone.utc)
+
+    direct_id = uuid4()
+    context_id = uuid4()
+
+    direct_anomaly = SimpleNamespace(
+        id=direct_id,
+        detected_at=now,
+        severity="HIGH",
+    )
+
+    context_anomaly = SimpleNamespace(
+        id=context_id,
+        detected_at=now,
+        severity="HIGH",
+    )
+
+    factors = calculate_candidate_factors(
+        anomalies=[direct_anomaly, context_anomaly],
+        global_first_seen=now,
+        global_last_seen=now,
+        impacted_service_ids=set(),
+        dependency_edges=[],
+        service_id=uuid4(),
+        direct_anomaly_ids={direct_id},
+    )
+
+    # One direct + half of one contextual = 1.5 effective observations.
+    assert factors["evidence_coverage"] == 0.5
+
+
+def test_dependent_caller_gets_lower_relevance_than_called_dependency():
+    impacted_id = uuid4()
+    caller_id = uuid4()
+
+    dependency = SimpleNamespace(
+        source_service_id=caller_id,
+        target_service_id=impacted_id,
+    )
+
+    factors = calculate_candidate_factors(
+        anomalies=[make_anomaly(datetime.now(timezone.utc))],
+        global_first_seen=datetime.now(timezone.utc),
+        global_last_seen=datetime.now(timezone.utc),
+        impacted_service_ids={impacted_id},
+        dependency_edges=[dependency],
+        service_id=caller_id,
+    )
+
+    assert factors["dependency_relevance"] == 0.6
