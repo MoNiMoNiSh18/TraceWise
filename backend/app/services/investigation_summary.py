@@ -327,11 +327,23 @@ def get_investigation_summary(
     for candidate in candidates:
         service = service_by_id.get(candidate.service_id)
 
-        candidate_evidence = [
-            evidence_by_id[UUID(str(evidence_id))]
-            for evidence_id in candidate.evidence_ids
-            if UUID(str(evidence_id)) in evidence_by_id
-        ]
+        
+        candidate_evidence = []
+
+        raw_evidence_ids = candidate.evidence_ids
+
+        if isinstance(raw_evidence_ids, list):
+            for raw_evidence_id in raw_evidence_ids:
+                try:
+                    evidence_id = UUID(str(raw_evidence_id))
+                except (ValueError, TypeError, AttributeError):
+                    continue
+
+                evidence = evidence_by_id.get(evidence_id)
+
+                if evidence is not None:
+                    candidate_evidence.append(evidence)
+
 
         direct_count = sum(
             1 for item in candidate_evidence

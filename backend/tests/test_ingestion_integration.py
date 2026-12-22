@@ -19,6 +19,10 @@ from app.models.resources import APIKey, Environment, Service
 from app.models.telemetry import LogEvent, MetricPoint, TraceSpan
 from app.services.api_keys import generate_api_key
 
+from app.services.root_cause_ranking import (
+    describe_dependency_relationship,
+)
+
 
 @pytest.fixture
 def ingestion_setup():
@@ -752,3 +756,562 @@ def test_complete_telemetry_ingestion_and_security(
     )
 
     assert invalid_time_range.status_code == 422
+
+
+def create_investigation_incident(setup, investigated=True, other_tenant=False):
+    """Create an incident, optionally with an existing ranked candidate."""
+
+    db = setup["db"]
+
+    organization = (
+        setup["second_organization"]
+        if other_tenant
+        else setup["organization"]
+    )
+    environment = (
+        setup["second_environment"]
+        if other_tenant
+        else setup["environment"]
+    )
+    service = (
+        setup["second_service"]
+        if other_tenant
+        else setup["service"]
+    )
+
+    now = datetime.now(timezone.utc)
+
+    incident = Incident(
+        organization_id=organization.id,
+        environment_id=environment.id,
+        title="Integration investigation incident",
+        description="Created for Batch 10 API regression tests",
+        severity="HIGH",
+        status="OPEN",
+        started_at=now,
+    )
+    db.add(incident)
+    db.flush()
+
+    if investigated:
+        evidence = Evidence(
+            organization_id=organization.id,
+            incident_id=incident.id,
+            source_type="ANOMALY_CONTEXT",
+            source_id=None,
+            summary="Contextual integration-test observation",
+            observed_at=now,
+            payload={"severity": "HIGH"},
+        )
+        db.add(evidence)
+        db.flush()
+
+        candidate = RootCauseCandidate(
+            organization_id=organization.id,
+            incident_id=incident.id,
+            service_id=service.id,
+            title=f"Potential root cause: {service.name}",
+            explanation="Integration-test hypothesis.",
+            confidence_score=0.75,
+            rank=1,
+            evidence_ids=[str(evidence.id)],
+        )
+        db.add(candidate)
+
+    db.commit()
+    return incident
+
+
+def test_investigation_read_endpoints_return_success(ingestion_setup):
+    setup = ingestion_setup
+    incident = create_investigation_incident(setup)
+
+    headers = {"X-API-Key": setup["raw_key"]}
+    client = setup["client"]
+
+    endpoints = [
+        f"/api/v1/incidents/{incident.id}/summary",
+        f"/api/v1/incidents/{incident.id}/timeline",
+        f"/api/v1/incidents/{incident.id}/root-causes",
+    ]
+
+    for endpoint in endpoints:
+        response = client.get(endpoint, headers=headers)
+        assert response.status_code == 200, (
+            f"{endpoint} returned {response.status_code}: "
+            f"{response.text}"
+        )
+
+
+def test_investigation_summary_rejects_uninvestigated_incident(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+    incident = create_investigation_incident(
+        setup,
+        investigated=False,
+    )
+
+    response = setup["client"].get(
+        f"/api/v1/incidents/{incident.id}/summary",
+        headers={"X-API-Key": setup["raw_key"]},
+    )
+
+    assert response.status_code == 409
+    assert "not been investigated" in response.json()["detail"]
+
+
+def test_investigation_read_endpoints_require_api_key(ingestion_setup):
+    setup = ingestion_setup
+    incident = create_investigation_incident(setup)
+
+    endpoints = [
+        f"/api/v1/incidents/{incident.id}/summary",
+        f"/api/v1/incidents/{incident.id}/timeline",
+        f"/api/v1/incidents/{incident.id}/root-causes",
+    ]
+
+    for endpoint in endpoints:
+        response = setup["client"].get(endpoint)
+        assert response.status_code == 401
+
+
+def test_investigation_read_endpoints_enforce_scope(ingestion_setup):
+    setup = ingestion_setup
+    incident = create_investigation_incident(setup)
+
+    headers = {"X-API-Key": setup["restricted_raw"]}
+
+    endpoints = [
+        f"/api/v1/incidents/{incident.id}/summary",
+        f"/api/v1/incidents/{incident.id}/timeline",
+        f"/api/v1/incidents/{incident.id}/root-causes",
+    ]
+
+    for endpoint in endpoints:
+        response = setup["client"].get(endpoint, headers=headers)
+        assert response.status_code == 403
+
+
+def test_investigation_endpoints_prevent_cross_tenant_access(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+
+    foreign_incident = create_investigation_incident(
+        setup,
+        other_tenant=True,
+    )
+
+    headers = {"X-API-Key": setup["raw_key"]}
+
+    endpoints = [
+        f"/api/v1/incidents/{foreign_incident.id}/summary",
+        f"/api/v1/incidents/{foreign_incident.id}/timeline",
+        f"/api/v1/incidents/{foreign_incident.id}/root-causes",
+    ]
+
+    for endpoint in endpoints:
+        response = setup["client"].get(endpoint, headers=headers)
+        assert response.status_code == 404
+
+
+
+def test_revoked_api_key_cannot_access_investigation(ingestion_setup):
+    setup = ingestion_setup
+    db = setup["db"]
+
+    api_key = db.scalar(
+        select(APIKey).where(
+            APIKey.key_prefix == setup["raw_key"][:16]
+        )
+    )
+    assert api_key is not None
+
+    api_key.revoked_at = datetime.now(timezone.utc)
+    db.commit()
+
+    response = setup["client"].get(
+        f"/api/v1/incidents/{uuid4()}/summary",
+        headers={"X-API-Key": setup["raw_key"]},
+    )
+
+    assert response.status_code == 401
+    assert "revoked" in response.json()["detail"].lower()
+
+
+def test_expired_api_key_cannot_access_investigation(ingestion_setup):
+    setup = ingestion_setup
+    db = setup["db"]
+
+    api_key = db.scalar(
+        select(APIKey).where(
+            APIKey.key_prefix == setup["raw_key"][:16]
+        )
+    )
+    assert api_key is not None
+
+    api_key.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    db.commit()
+
+    response = setup["client"].get(
+        f"/api/v1/incidents/{uuid4()}/summary",
+        headers={"X-API-Key": setup["raw_key"]},
+    )
+
+    assert response.status_code == 401
+    assert "expired" in response.json()["detail"].lower()
+
+
+def test_inactive_organization_cannot_access_investigation(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+    db = setup["db"]
+
+    setup["organization"].is_active = False
+    db.commit()
+
+    response = setup["client"].get(
+        f"/api/v1/incidents/{uuid4()}/summary",
+        headers={"X-API-Key": setup["raw_key"]},
+    )
+
+    assert response.status_code == 403
+    assert "inactive" in response.json()["detail"].lower()
+
+
+
+def test_environment_scoped_key_cannot_access_another_environment(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+    db = setup["db"]
+
+    suffix = uuid4().hex[:10]
+    now = datetime.now(timezone.utc)
+
+    # Same organization, but a different environment.
+    other_environment = Environment(
+        organization_id=setup["organization"].id,
+        name=f"staging-{suffix}",
+        slug=f"staging-{suffix}",
+        description="Second environment for isolation testing",
+    )
+    db.add(other_environment)
+    db.flush()
+
+    other_service = Service(
+        organization_id=setup["organization"].id,
+        environment_id=other_environment.id,
+        name=f"staging-api-{suffix}",
+        slug=f"staging-api-{suffix}",
+        description="Service in the second environment",
+        service_type="application",
+    )
+    db.add(other_service)
+    db.flush()
+    other_service_id = other_service.id
+    other_environment_id = other_environment.id
+
+    incident = Incident(
+        organization_id=setup["organization"].id,
+        environment_id=other_environment.id,
+        title="Staging environment incident",
+        description="Environment isolation regression test",
+        severity="HIGH",
+        status="OPEN",
+        started_at=now,
+    )
+    db.add(incident)
+    db.flush()
+    incident_id = incident.id
+
+    evidence = Evidence(
+        organization_id=setup["organization"].id,
+        incident_id=incident.id,
+        source_type="ANOMALY_CONTEXT",
+        source_id=None,
+        summary="Staging contextual observation",
+        observed_at=now,
+        payload={"severity": "HIGH"},
+    )
+    db.add(evidence)
+    db.flush()
+
+    candidate = RootCauseCandidate(
+        organization_id=setup["organization"].id,
+        incident_id=incident.id,
+        service_id=other_service.id,
+        title=f"Potential root cause: {other_service.name}",
+        explanation="Staging environment test hypothesis.",
+        confidence_score=0.75,
+        rank=1,
+        evidence_ids=[str(evidence.id)],
+    )
+    db.add(candidate)
+    db.commit()
+
+    try:
+        response = setup["client"].get(
+            f"/api/v1/incidents/{incident.id}/summary",
+            headers={"X-API-Key": setup["raw_key"]},
+        )
+
+        assert response.status_code == 404
+
+    
+    finally:
+        # Recover the session if the request or assertion caused
+        # a database transaction failure.
+        db.rollback()
+
+        # Delete dependent records first, using bulk deletes.
+        # This avoids ORM relationship cascades deleting the same
+        # objects more than once.
+        db.query(RootCauseCandidate).filter(
+            RootCauseCandidate.incident_id == incident_id
+        ).delete(synchronize_session=False)
+
+        db.query(Evidence).filter(
+            Evidence.incident_id == incident_id
+        ).delete(synchronize_session=False)
+
+        db.query(Incident).filter(
+            Incident.id == incident_id
+        ).delete(synchronize_session=False)
+
+        db.query(Service).filter(
+            Service.id == other_service_id
+        ).delete(synchronize_session=False)
+
+        db.query(Environment).filter(
+            Environment.id == other_environment_id
+        ).delete(synchronize_session=False)
+
+        db.commit()
+
+
+def test_foreign_tenant_cannot_access_investigation_resources(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+    foreign_incident = create_investigation_incident(
+        setup,
+        other_tenant=True,
+    )
+
+    headers = {"X-API-Key": setup["raw_key"]}
+
+    endpoints = [
+        f"/api/v1/incidents/{foreign_incident.id}/summary",
+        f"/api/v1/incidents/{foreign_incident.id}/timeline",
+        f"/api/v1/incidents/{foreign_incident.id}/root-causes",
+    ]
+
+    for endpoint in endpoints:
+        response = setup["client"].get(endpoint, headers=headers)
+        assert response.status_code == 404, (
+            f"{endpoint}: {response.status_code} - {response.text}"
+        )
+
+
+def test_investigation_endpoints_return_404_for_unknown_incident(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+
+    unknown_id = uuid4()
+    headers = {"X-API-Key": setup["raw_key"]}
+
+    endpoints = [
+        f"/api/v1/incidents/{unknown_id}/summary",
+        f"/api/v1/incidents/{unknown_id}/timeline",
+        f"/api/v1/incidents/{unknown_id}/root-causes",
+    ]
+
+    for endpoint in endpoints:
+        response = setup["client"].get(endpoint, headers=headers)
+        assert response.status_code == 404
+
+
+def test_investigation_endpoints_reject_malformed_incident_uuid(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+    headers = {"X-API-Key": setup["raw_key"]}
+
+    endpoints = [
+        "/api/v1/incidents/not-a-uuid/summary",
+        "/api/v1/incidents/not-a-uuid/timeline",
+        "/api/v1/incidents/not-a-uuid/root-causes",
+    ]
+
+    for endpoint in endpoints:
+        response = setup["client"].get(endpoint, headers=headers)
+        assert response.status_code == 422
+
+
+
+def test_summary_handles_malformed_candidate_evidence_ids(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+    db = setup["db"]
+
+    incident = create_investigation_incident(setup)
+
+    candidate = (
+        db.query(RootCauseCandidate)
+        .filter(RootCauseCandidate.incident_id == incident.id)
+        .first()
+    )
+
+    assert candidate is not None
+
+    candidate.evidence_ids = [
+        "not-a-valid-uuid",
+        None,
+        "another-invalid-reference",
+    ]
+    db.commit()
+
+    response = setup["client"].get(
+        f"/api/v1/incidents/{incident.id}/summary",
+        headers={"X-API-Key": setup["raw_key"]},
+    )
+
+    assert response.status_code == 200, response.text
+
+    body = response.json()
+    assert body["ranked_hypotheses"]
+
+    for hypothesis in body["ranked_hypotheses"]:
+        assert hypothesis["supporting_evidence"] == []
+
+def test_summary_does_not_include_evidence_from_another_incident(ingestion_setup):
+    setup = ingestion_setup
+    db = setup["db"]
+
+    incident = create_investigation_incident(setup)
+    other_incident = create_investigation_incident(setup)
+
+    candidate = (
+        db.query(RootCauseCandidate)
+        .filter(RootCauseCandidate.incident_id == incident.id)
+        .first()
+    )
+
+    foreign_evidence = (
+        db.query(Evidence)
+        .filter(Evidence.incident_id == other_incident.id)
+        .first()
+    )
+
+    assert candidate is not None
+    assert foreign_evidence is not None
+
+    foreign_evidence_id = str(foreign_evidence.id)
+
+    candidate.evidence_ids = list(candidate.evidence_ids or []) + [
+        foreign_evidence_id
+    ]
+    db.commit()
+
+    response = setup["client"].get(
+        f"/api/v1/incidents/{incident.id}/summary",
+        headers={"X-API-Key": setup["raw_key"]},
+    )
+
+    assert response.status_code == 200, response.text
+
+    # Evidence belonging to another incident must never appear.
+    assert foreign_evidence_id not in response.text
+
+def test_summary_ignores_nonexistent_candidate_evidence_ids(ingestion_setup):
+    setup = ingestion_setup
+    db = setup["db"]
+
+    incident = create_investigation_incident(setup)
+
+    candidate = (
+        db.query(RootCauseCandidate)
+        .filter(RootCauseCandidate.incident_id == incident.id)
+        .first()
+    )
+
+    assert candidate is not None
+
+    nonexistent_evidence_id = str(uuid4())
+
+    candidate.evidence_ids = list(candidate.evidence_ids or []) + [
+        nonexistent_evidence_id
+    ]
+    db.commit()
+
+    response = setup["client"].get(
+        f"/api/v1/incidents/{incident.id}/summary",
+        headers={"X-API-Key": setup["raw_key"]},
+    )
+
+    assert response.status_code == 200, response.text
+    assert nonexistent_evidence_id not in response.text
+
+
+def test_summary_evidence_counts_match_supporting_evidence(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+    db = setup["db"]
+
+    incident = create_investigation_incident(setup)
+
+    candidate = (
+        db.query(RootCauseCandidate)
+        .filter(
+            RootCauseCandidate.incident_id == incident.id
+        )
+        .first()
+    )
+
+    assert candidate is not None
+
+    response = setup["client"].get(
+        f"/api/v1/incidents/{incident.id}/summary",
+        headers={"X-API-Key": setup["raw_key"]},
+    )
+
+    assert response.status_code == 200, response.text
+
+    body = response.json()
+
+    assert body["ranking_method"] == "deterministic_weighted_heuristic_v2"
+
+    hypotheses = body["ranked_hypotheses"]
+
+    assert hypotheses
+
+    hypothesis = next(
+        item
+        for item in hypotheses
+        if item["candidate_id"] == str(candidate.id)
+    )
+
+    supporting = hypothesis["supporting_evidence"]
+
+    direct_count = sum(
+        item["classification"] == "DIRECT"
+        for item in supporting
+    )
+
+    contextual_count = sum(
+        item["classification"] == "CONTEXTUAL"
+        for item in supporting
+    )
+
+    assert hypothesis["evidence_count"] == len(supporting)
+    assert hypothesis["direct_evidence_count"] == direct_count
+    assert hypothesis["contextual_evidence_count"] == contextual_count
+
+    assert hypothesis["rank"] == candidate.rank
+    assert hypothesis["heuristic_score"] == candidate.confidence_score
