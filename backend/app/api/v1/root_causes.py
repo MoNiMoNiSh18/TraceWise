@@ -23,12 +23,46 @@ from app.services.root_cause_ranking import (
     investigate_incident,
     list_root_cause_candidates,
 )
-
+from app.schemas.investigation_summary import (
+    InvestigationSummaryResponse,
+)
+from app.services.investigation_summary import (
+    get_investigation_summary,
+)
 
 router = APIRouter(
     prefix="/incidents",
     tags=["Root Cause Investigation"],
 )
+
+
+@router.get(
+    "/{incident_id}/summary",
+    response_model=InvestigationSummaryResponse,
+)
+def get_summary(
+    incident_id: UUID,
+    db: Session = Depends(get_db),
+    api_key: APIKey = Depends(require_scope("incidents:read")),
+):
+    try:
+        return get_investigation_summary(
+            db=db,
+            api_key=api_key,
+            incident_id=incident_id,
+        )
+
+    except IncidentNotFound as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc),
+        )
+
+    except InvestigationNotReady as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
+        )
 
 
 @router.post(
