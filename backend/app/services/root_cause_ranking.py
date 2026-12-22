@@ -609,3 +609,104 @@ def list_root_cause_candidates(
         "ranking_method": RANKING_METHOD,
         "candidates": candidates,
     }
+
+def test_evidence_coverage_is_capped_at_one():
+    now = datetime.now(timezone.utc)
+
+    anomalies = [
+        SimpleNamespace(
+            id=uuid4(),
+            detected_at=now,
+            severity="HIGH",
+        )
+        for _ in range(5)
+    ]
+
+    factors = calculate_candidate_factors(
+        anomalies=anomalies,
+        global_first_seen=now,
+        global_last_seen=now,
+        impacted_service_ids=set(),
+        dependency_edges=[],
+        service_id=uuid4(),
+        direct_anomaly_ids={item.id for item in anomalies},
+    )
+
+    assert factors["evidence_coverage"] == 1.0
+
+def test_context_only_evidence_receives_half_weight():
+    now = datetime.now(timezone.utc)
+
+    anomaly = SimpleNamespace(
+        id=uuid4(),
+        detected_at=now,
+        severity="HIGH",
+    )
+
+    factors = calculate_candidate_factors(
+        anomalies=[anomaly],
+        global_first_seen=now,
+        global_last_seen=now,
+        impacted_service_ids=set(),
+        dependency_edges=[],
+        service_id=uuid4(),
+        direct_anomaly_ids=set(),
+    )
+
+    assert factors["evidence_coverage"] == 0.1667
+
+def test_temporal_score_is_neutral_at_minimum_span_threshold():
+    from app.services.root_cause_ranking import (
+        MIN_TEMPORAL_SPAN_SECONDS,
+    )
+
+    start = datetime.now(timezone.utc)
+    end = start + timedelta(
+        seconds=MIN_TEMPORAL_SPAN_SECONDS
+    )
+
+    factors = calculate_candidate_factors(
+        anomalies=[make_anomaly(start)],
+        global_first_seen=start,
+        global_last_seen=end,
+        impacted_service_ids=set(),
+        dependency_edges=[],
+        service_id=uuid4(),
+    )
+
+    assert factors["temporal_precedence"] == 0.5
+
+
+def test_candidate_factors_reject_empty_anomalies():
+    now = datetime.now(timezone.utc)
+
+    with pytest.raises(
+        ValueError,
+        match="At least one anomaly is required",
+    ):
+        calculate_candidate_factors(
+            anomalies=[],
+            global_first_seen=now,
+            global_last_seen=now,
+            impacted_service_ids=set(),
+            dependency_edges=[],
+            service_id=uuid4(),
+        )
+
+
+def test_dependency_description_identifies_dependent_caller():
+    impacted_id = uuid4()
+    caller_id = uuid4()
+
+    dependency = SimpleNamespace(
+        source_service_id=caller_id,
+        target_service_id=impacted_id,
+    )
+
+    description = describe_dependency_relationship(
+        service_id=caller_id,
+        impacted_service_ids={impacted_id},
+        dependency_edges=[dependency],
+    )
+
+    assert "calls an incident-impacted service" in description
