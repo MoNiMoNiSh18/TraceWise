@@ -188,7 +188,7 @@ def calculate_candidate_score(
     )
 
 
-def investigate_incident(
+def _investigate_incident(
     db: Session,
     api_key: APIKey,
     incident_id: UUID,
@@ -523,41 +523,35 @@ def investigate_incident(
         )
 
     # 8. Replace the previous ranking for this incident.
-    # The incident row lock serializes investigations of this incident.
-    try:
-        db.execute(
-            delete(RootCauseCandidate).where(
-                RootCauseCandidate.organization_id
-                == api_key.organization_id,
-                RootCauseCandidate.incident_id == incident.id,
-            )
+       # 8. Replace the previous ranking for this incident.
+    # The public service wrapper owns the transaction.
+    db.execute(
+        delete(RootCauseCandidate).where(
+            RootCauseCandidate.organization_id
+            == api_key.organization_id,
+            RootCauseCandidate.incident_id == incident.id,
+        )
+    )
+
+    candidates = []
+
+    for rank, item in enumerate(ranked, start=1):
+        candidate = RootCauseCandidate(
+            organization_id=api_key.organization_id,
+            incident_id=incident.id,
+            service_id=item["service_id"],
+            title=f"Potential root cause: {item['service_name']}",
+            explanation=item["explanation"],
+            confidence_score=item["score"],
+            rank=rank,
+            evidence_ids=item["evidence_ids"],
         )
 
-        candidates = []
+        db.add(candidate)
+        candidates.append(candidate)
 
-        for rank, item in enumerate(ranked, start=1):
-            candidate = RootCauseCandidate(
-                organization_id=api_key.organization_id,
-                incident_id=incident.id,
-                service_id=item["service_id"],
-                title=f"Potential root cause: {item['service_name']}",
-                explanation=item["explanation"],
-                confidence_score=item["score"],
-                rank=rank,
-                evidence_ids=item["evidence_ids"],
-            )
-
-            db.add(candidate)
-            candidates.append(candidate)
-
-        db.commit()
-
-        for candidate in candidates:
-            db.refresh(candidate)
-
-    except Exception:
-        db.rollback()
-        raise
+    # Ensure candidate inserts succeed before returning.
+    db.flush()
 
     return {
         "incident_id": incident.id,
@@ -566,6 +560,30 @@ def investigate_incident(
         "candidates": candidates,
     }
 
+def investigate_incident(
+    db: Session,
+    api_key: APIKey,
+    incident_id: UUID,
+    pre_window_minutes: int = 10,
+    post_window_minutes: int = 30,
+) -> dict:
+    """Run an investigation as one atomic database transaction."""
+
+    try:
+        result = _investigate_incident(
+            db=db,
+            api_key=api_key,
+            incident_id=incident_id,
+            pre_window_minutes=pre_window_minutes,
+            post_window_minutes=post_window_minutes,
+        )
+
+        db.commit()
+        return result
+
+    except Exception:
+        db.rollback()
+        raise
 
 def list_root_cause_candidates(
     db: Session,

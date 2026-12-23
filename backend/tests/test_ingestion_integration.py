@@ -4,7 +4,8 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select,event
+
 
 from app.models.intelligence import (
     Anomaly,
@@ -18,10 +19,81 @@ from app.models.identity import Organization
 from app.models.resources import APIKey, Environment, Service
 from app.models.telemetry import LogEvent, MetricPoint, TraceSpan
 from app.services.api_keys import generate_api_key
-
+import app.services.root_cause_ranking as ranking_service
 from app.services.root_cause_ranking import (
     describe_dependency_relationship,
 )
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"pre_window_minutes": -1},
+        {"post_window_minutes": -1},
+        {"pre_window_minutes": 121},
+        {"post_window_minutes": 241},
+        {"unexpected_field": "not-allowed"},
+    ],
+)
+def test_investigation_api_rejects_invalid_request_payloads(
+    ingestion_setup,
+    payload,
+):
+    setup = ingestion_setup
+    incident = create_investigation_incident(setup)
+
+    response = setup["client"].post(
+        f"/api/v1/incidents/{incident.id}/investigate",
+        headers={"X-API-Key": setup["raw_key"]},
+        json=payload,
+    )
+
+    assert response.status_code == 422
+
+def test_investigation_api_returns_404_for_missing_incident(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+
+    response = setup["client"].post(
+        f"/api/v1/incidents/{uuid4()}/investigate",
+        headers={"X-API-Key": setup["raw_key"]},
+        json={},
+    )
+
+    assert response.status_code == 404
+
+def test_investigation_api_returns_409_when_incident_is_not_ready(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+
+    incident = create_investigation_incident(
+        setup,
+        investigated=False,
+    )
+
+    response = setup["client"].post(
+        f"/api/v1/incidents/{incident.id}/investigate",
+        headers={"X-API-Key": setup["raw_key"]},
+        json={},
+    )
+
+    assert response.status_code == 409
+
+def test_investigation_api_requires_incident_write_scope(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+    incident = create_investigation_incident(setup)
+
+    response = setup["client"].post(
+        f"/api/v1/incidents/{incident.id}/investigate",
+        headers={"X-API-Key": setup["restricted_raw"]},
+        json={},
+    )
+
+    assert response.status_code == 403
+
 
 
 @pytest.fixture
@@ -227,7 +299,7 @@ def ingestion_setup():
         db.commit()
         db.close()
 
- 
+
 
 
 def test_incident_correlation_and_idempotency(ingestion_setup):
@@ -1315,3 +1387,353 @@ def test_summary_evidence_counts_match_supporting_evidence(
 
     assert hypothesis["rank"] == candidate.rank
     assert hypothesis["heuristic_score"] == candidate.confidence_score
+
+def test_investigation_rolls_back_context_evidence_on_failure(
+    ingestion_setup,
+    monkeypatch,
+):
+    setup = ingestion_setup
+    db = setup["db"]
+    organization = setup["organization"]
+    service = setup["service"]
+
+    now = datetime.now(timezone.utc)
+
+    incident = Incident(
+        organization_id=organization.id,
+        environment_id=service.environment_id,
+        title="Rollback integration incident",
+        severity="HIGH",
+        status="OPEN",
+        started_at=now,
+    )
+
+    db.add(incident)
+    db.flush()
+
+    original_anomaly = Anomaly(
+        organization_id=organization.id,
+        environment_id=service.environment_id,
+        service_id=service.id,
+        anomaly_type="METRIC_DEVIATION",
+        severity="HIGH",
+        score=0.9,
+        summary="Original incident anomaly",
+        detected_at=now,
+        details={},
+    )
+
+    contextual_anomaly = Anomaly(
+        organization_id=organization.id,
+        environment_id=service.environment_id,
+        service_id=service.id,
+        anomaly_type="METRIC_DEVIATION",
+        severity="MEDIUM",
+        score=0.6,
+        summary="Contextual anomaly",
+        detected_at=now + timedelta(minutes=2),
+        details={},
+    )
+
+    db.add_all([original_anomaly, contextual_anomaly])
+    db.flush()
+
+    original_evidence = Evidence(
+        organization_id=organization.id,
+        incident_id=incident.id,
+        source_type="ANOMALY",
+        source_id=original_anomaly.id,
+        summary=original_anomaly.summary,
+        observed_at=now,
+        payload={},
+    )
+
+    db.add(original_evidence)
+    db.commit()
+
+    api_key = db.scalar(
+        select(APIKey).where(
+            APIKey.organization_id == organization.id,
+            APIKey.key_prefix == setup["raw_key"][:16],
+        )
+    )
+
+    assert api_key is not None
+
+    def simulate_ranking_failure(*args, **kwargs):
+        raise RuntimeError("Simulated ranking failure")
+
+    monkeypatch.setattr(
+        ranking_service,
+        "calculate_candidate_factors",
+        simulate_ranking_failure,
+    )
+
+    with pytest.raises(RuntimeError, match="Simulated ranking failure"):
+        ranking_service.investigate_incident(
+            db=db,
+            api_key=api_key,
+            incident_id=incident.id,
+        )
+
+    db.expire_all()
+
+    evidence = db.scalars(
+        select(Evidence).where(
+            Evidence.incident_id == incident.id
+        )
+    ).all()
+
+    # The original evidence remains; newly created context evidence
+    # must have been rolled back.
+    assert len(evidence) == 1
+    assert evidence[0].source_type == "ANOMALY"
+
+def test_repeated_investigation_reuses_context_evidence(ingestion_setup):
+    setup = ingestion_setup
+    db = setup["db"]
+    organization = setup["organization"]
+    service = setup["service"]
+    now = datetime.now(timezone.utc)
+
+    incident = Incident(
+        organization_id=organization.id,
+        environment_id=service.environment_id,
+        title="Repeated investigation test",
+        severity="HIGH",
+        status="OPEN",
+        started_at=now,
+    )
+    db.add(incident)
+    db.flush()
+
+    original_anomaly = Anomaly(
+        organization_id=organization.id,
+        environment_id=service.environment_id,
+        service_id=service.id,
+        anomaly_type="METRIC_DEVIATION",
+        severity="HIGH",
+        score=0.9,
+        summary="Original anomaly",
+        detected_at=now,
+        details={},
+    )
+
+    contextual_anomaly = Anomaly(
+        organization_id=organization.id,
+        environment_id=service.environment_id,
+        service_id=service.id,
+        anomaly_type="METRIC_DEVIATION",
+        severity="MEDIUM",
+        score=0.6,
+        summary="Nearby contextual anomaly",
+        detected_at=now + timedelta(minutes=2),
+        details={},
+    )
+
+    db.add_all([original_anomaly, contextual_anomaly])
+    db.flush()
+
+    db.add(
+        Evidence(
+            organization_id=organization.id,
+            incident_id=incident.id,
+            source_type="ANOMALY",
+            source_id=original_anomaly.id,
+            summary=original_anomaly.summary,
+            observed_at=now,
+            payload={},
+        )
+    )
+    db.commit()
+
+    api_key = db.scalar(
+        select(APIKey).where(
+            APIKey.organization_id == organization.id,
+            APIKey.key_prefix == setup["raw_key"][:16],
+        )
+    )
+    assert api_key is not None
+
+    first_result = ranking_service.investigate_incident(
+        db=db,
+        api_key=api_key,
+        incident_id=incident.id,
+    )
+
+    first_candidates = [
+        (
+            candidate.service_id,
+            candidate.rank,
+            candidate.confidence_score,
+            tuple(candidate.evidence_ids or []),
+        )
+        for candidate in first_result["candidates"]
+    ]
+
+    second_result = ranking_service.investigate_incident(
+        db=db,
+        api_key=api_key,
+        incident_id=incident.id,
+    )
+
+    second_candidates = [
+        (
+            candidate.service_id,
+            candidate.rank,
+            candidate.confidence_score,
+            tuple(candidate.evidence_ids or []),
+        )
+        for candidate in second_result["candidates"]
+    ]
+
+    context_evidence = db.scalars(
+        select(Evidence).where(
+            Evidence.incident_id == incident.id,
+            Evidence.source_type == "ANOMALY_CONTEXT",
+            Evidence.source_id == contextual_anomaly.id,
+        )
+    ).all()
+
+    assert len(context_evidence) == 1
+    assert first_result["candidate_count"] == second_result["candidate_count"]
+    assert first_candidates == second_candidates
+
+    @pytest.mark.parametrize(
+    ("pre_window_minutes", "post_window_minutes"),
+    [
+        (-1, 30),
+        (10, -1),
+        (-1, -1),
+    ],
+)
+
+    def test_investigation_rejects_negative_time_windows(
+        ingestion_setup,
+        pre_window_minutes,
+        post_window_minutes,
+    ):
+        setup = ingestion_setup
+        db = setup["db"]
+        organization = setup["organization"]
+
+        api_key = db.scalar(
+            select(APIKey).where(
+                APIKey.organization_id == organization.id,
+                APIKey.key_prefix == setup["raw_key"][:16],
+            )
+        )
+        assert api_key is not None
+
+        with pytest.raises(ValueError):
+            ranking_service.investigate_incident(
+                db=db,
+                api_key=api_key,
+                incident_id=uuid4(),
+                pre_window_minutes=pre_window_minutes,
+                post_window_minutes=post_window_minutes,
+            )
+
+def test_failed_candidate_replacement_preserves_previous_candidates(
+    ingestion_setup,
+):
+    setup = ingestion_setup
+    db = setup["db"]
+    organization = setup["organization"]
+    service = setup["service"]
+    now = datetime.now(timezone.utc)
+
+    incident = Incident(
+        organization_id=organization.id,
+        environment_id=service.environment_id,
+        title="Candidate replacement rollback test",
+        severity="HIGH",
+        status="OPEN",
+        started_at=now,
+    )
+    db.add(incident)
+    db.flush()
+
+    anomaly = Anomaly(
+        organization_id=organization.id,
+        environment_id=service.environment_id,
+        service_id=service.id,
+        anomaly_type="METRIC_DEVIATION",
+        severity="HIGH",
+        score=0.9,
+        summary="Candidate replacement anomaly",
+        detected_at=now,
+        details={},
+    )
+    db.add(anomaly)
+    db.flush()
+
+    evidence = Evidence(
+        organization_id=organization.id,
+        incident_id=incident.id,
+        source_type="ANOMALY",
+        source_id=anomaly.id,
+        summary=anomaly.summary,
+        observed_at=now,
+        payload={},
+    )
+    db.add(evidence)
+    db.flush()
+
+    previous_candidate = RootCauseCandidate(
+        organization_id=organization.id,
+        incident_id=incident.id,
+        service_id=service.id,
+        title="Previous valid candidate",
+        explanation="Existing candidate before replacement.",
+        confidence_score=0.5,
+        rank=1,
+        evidence_ids=[],
+    )
+    db.add(previous_candidate)
+    db.commit()
+
+    previous_candidate_id = previous_candidate.id
+
+    api_key = db.scalar(
+        select(APIKey).where(
+            APIKey.organization_id == organization.id,
+            APIKey.key_prefix == setup["raw_key"][:16],
+        )
+    )
+    assert api_key is not None
+
+    def fail_candidate_insert(session, flush_context, instances):
+        if any(
+            isinstance(item, RootCauseCandidate)
+            for item in session.new
+        ):
+            raise RuntimeError("Simulated candidate insertion failure")
+
+    event.listen(db, "before_flush", fail_candidate_insert)
+
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="Simulated candidate insertion failure",
+        ):
+            ranking_service.investigate_incident(
+                db=db,
+                api_key=api_key,
+                incident_id=incident.id,
+            )
+    finally:
+        event.remove(db, "before_flush", fail_candidate_insert)
+
+    db.expire_all()
+
+    remaining_candidates = db.scalars(
+        select(RootCauseCandidate).where(
+            RootCauseCandidate.incident_id == incident.id,
+            RootCauseCandidate.organization_id == organization.id,
+        )
+    ).all()
+
+    assert len(remaining_candidates) == 1
+    assert remaining_candidates[0].id == previous_candidate_id
+    assert remaining_candidates[0].title == "Previous valid candidate"        
