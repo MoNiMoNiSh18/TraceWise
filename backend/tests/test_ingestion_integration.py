@@ -12,7 +12,9 @@ from app.models.intelligence import (
     Evidence,
     Incident,
     RootCauseCandidate,
+    IncidentEvent
 )
+
 from app.main import app
 from app.database.session import SessionLocal
 from app.models.identity import Organization
@@ -199,7 +201,13 @@ def ingestion_setup():
 
     db.add_all([full_access_key, restricted_key])
     db.commit()
-
+        # Cache identifiers before tests can expire or delete ORM objects.
+    organization_id = organization.id
+    second_organization_id = second_organization.id
+    environment_id = environment.id
+    second_environment_id = second_environment.id
+    service_id = service.id
+    second_service_id = second_service.id
     setup = {
         "client": TestClient(app),
         "db": db,
@@ -218,8 +226,11 @@ def ingestion_setup():
 
     finally:
         # Remove telemetry created by this test.
-        service_ids = [service.id, second_service.id]
-        organization_ids = [organization.id,second_organization.id,]
+        service_ids = [service_id, second_service_id]
+        organization_ids = [
+            organization_id,
+            second_organization_id,
+        ]
           
         db.execute(
               delete(Evidence).where(
@@ -232,7 +243,12 @@ def ingestion_setup():
                   RootCauseCandidate.organization_id.in_(organization_ids)
               )
           )
-          
+        db.execute(
+            delete(IncidentEvent).where(
+                IncidentEvent.organization_id.in_(organization_ids)
+            )
+        )
+
         db.execute(
               delete(Incident).where(
                   Incident.organization_id.in_(organization_ids)
@@ -244,6 +260,7 @@ def ingestion_setup():
                   Anomaly.organization_id.in_(organization_ids)
               )
           )     
+        
         db.execute(
             delete(LogEvent).where(
                 LogEvent.service_id.in_(service_ids)
@@ -265,10 +282,7 @@ def ingestion_setup():
         # Remove API keys before deleting their organizations.
         db.execute(
             delete(APIKey).where(
-                APIKey.organization_id.in_([
-                    organization.id,
-                    second_organization.id,
-                ])
+                APIKey.organization_id.in_(organization_ids)
             )
         )
 
@@ -281,18 +295,15 @@ def ingestion_setup():
         db.execute(
             delete(Environment).where(
                 Environment.id.in_([
-                    environment.id,
-                    second_environment.id,
+                    environment_id,
+                    second_environment_id,
                 ])
             )
         )
 
         db.execute(
             delete(Organization).where(
-                Organization.id.in_([
-                    organization.id,
-                    second_organization.id,
-                ])
+                Organization.id.in_(organization_ids)
             )
         )
 

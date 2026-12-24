@@ -108,6 +108,92 @@ class Incident(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         DateTime(timezone=True), nullable=False
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    acknowledged_at: Mapped[datetime | None] = mapped_column(
+    DateTime(timezone=True),
+    nullable=True,
+)
+
+
+class IncidentEvent(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "incident_events"
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "incident_id"],
+            ["incidents.organization_id", "incidents.id"],
+            name="fk_incident_event_incident_tenant",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "environment_id"],
+            ["environments.organization_id", "environments.id"],
+            name="fk_incident_event_environment_tenant",
+            ondelete="CASCADE",
+        ),
+        Index(
+            "ix_incident_events_org_incident_created",
+            "organization_id",
+            "incident_id",
+            "created_at",
+        ),
+        CheckConstraint(
+            "event_type IN ("
+            "'INCIDENT_CREATED', "
+            "'ACKNOWLEDGED', "
+            "'INVESTIGATION_STARTED', "
+            "'RESOLVED', "
+            "'REOPENED', "
+            "'CLOSED'"
+            ")",
+            name="valid_incident_event_type",
+        ),
+    )
+
+    organization_id: Mapped[UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    environment_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=False,
+    )
+
+    incident_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=False,
+    )
+
+    event_type: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+    )
+
+    previous_status: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
+    )
+
+    new_status: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
+    )
+
+    description: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+    actor_api_key_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+    )
 
 
 class Evidence(UUIDPrimaryKeyMixin, TimestampMixin, Base):

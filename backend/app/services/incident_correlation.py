@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.intelligence import Anomaly, Evidence, Incident
+from app.models.intelligence import Anomaly, Evidence, Incident, IncidentEvent
 from app.services.ingestion import resolve_authorized_service
 
 
@@ -172,6 +172,18 @@ def correlate_anomalies(
 
             # Obtain the incident ID before inserting evidence.
             db.flush()
+            db.add(
+                IncidentEvent(
+                    organization_id=api_key.organization_id,
+                    environment_id=service.environment_id,
+                    incident_id=incident.id,
+                    event_type="INCIDENT_CREATED",
+                    previous_status=None,
+                    new_status="OPEN",
+                    description="Incident created by anomaly correlation.",
+                    actor_api_key_id=api_key.id,
+                )
+            )
 
             evidence_records = []
 
@@ -207,6 +219,7 @@ def correlate_anomalies(
                 "started_at": incident.started_at,
                 "resolved_at": incident.resolved_at,
                 "evidence_count": len(evidence_records),
+                "acknowledged_at": incident.acknowledged_at,
             })
 
         db.commit()

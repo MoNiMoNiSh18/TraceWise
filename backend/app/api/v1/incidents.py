@@ -18,8 +18,123 @@ from app.services.incident_correlation import (
     correlate_anomalies,
 )
 
+from app.schemas.incident import (
+    IncidentLifecycleRequest,
+    IncidentEventResponse,
+    IncidentHistoryResponse,
+)
+
+from app.services.incident_lifecycle import (
+    IncidentLifecycleConflict,
+    transition_incident,
+    get_incident_history,
+)
 
 router = APIRouter(prefix="/incidents", tags=["Incidents"])
+
+
+def perform_lifecycle_action(
+    incident_id: UUID,
+    action: str,
+    payload: IncidentLifecycleRequest,
+    api_key: APIKey,
+    db: Session,
+):
+    try:
+        incident = transition_incident(
+            db=db,
+            api_key=api_key,
+            incident_id=incident_id,
+            action=action,
+            description=payload.description,
+        )
+    except IncidentLifecycleConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    return incident
+
+
+@router.post("/{incident_id}/acknowledge")
+def acknowledge_incident(
+    incident_id: UUID,
+    payload: IncidentLifecycleRequest,
+    api_key: APIKey = Depends(require_scope("incidents:write")),
+    db: Session = Depends(get_db),
+):
+    return perform_lifecycle_action(
+        incident_id, "acknowledge", payload, api_key, db
+    )
+
+
+@router.post("/{incident_id}/lifecycle/investigate")
+def start_incident_investigation(
+    incident_id: UUID,
+    payload: IncidentLifecycleRequest,
+    api_key: APIKey = Depends(require_scope("incidents:write")),
+    db: Session = Depends(get_db),
+):
+    return perform_lifecycle_action(
+        incident_id, "investigate", payload, api_key, db
+    )
+
+
+@router.post("/{incident_id}/resolve")
+def resolve_incident(
+    incident_id: UUID,
+    payload: IncidentLifecycleRequest,
+    api_key: APIKey = Depends(require_scope("incidents:write")),
+    db: Session = Depends(get_db),
+):
+    return perform_lifecycle_action(
+        incident_id, "resolve", payload, api_key, db
+    )
+
+
+@router.post("/{incident_id}/reopen")
+def reopen_incident(
+    incident_id: UUID,
+    payload: IncidentLifecycleRequest,
+    api_key: APIKey = Depends(require_scope("incidents:write")),
+    db: Session = Depends(get_db),
+):
+    return perform_lifecycle_action(
+        incident_id, "reopen", payload, api_key, db
+    )
+
+
+@router.post("/{incident_id}/close")
+def close_incident(
+    incident_id: UUID,
+    payload: IncidentLifecycleRequest,
+    api_key: APIKey = Depends(require_scope("incidents:write")),
+    db: Session = Depends(get_db),
+):
+    return perform_lifecycle_action(
+        incident_id, "close", payload, api_key, db
+    )
+
+
+@router.get(
+    "/{incident_id}/history",
+    response_model=IncidentHistoryResponse,
+)
+def read_incident_history(
+    incident_id: UUID,
+    api_key: APIKey = Depends(require_scope("incidents:read")),
+    db: Session = Depends(get_db),
+):
+    events = get_incident_history(db, api_key, incident_id)
+
+    if events is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    return {
+        "incident_id": incident_id,
+        "events": events,
+    }
 
 
 @router.post(

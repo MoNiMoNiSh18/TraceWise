@@ -11,6 +11,7 @@ from app.models.intelligence import (
     Incident,
     Evidence,
     RootCauseCandidate,
+    IncidentEvent
 )
 
 __all__ = [

@@ -51,6 +51,7 @@ class IncidentResponse(BaseModel):
     started_at: datetime
     resolved_at: datetime | None
     evidence_count: int = Field(ge=0)
+    acknowledged_at: datetime | None = None
 
 
 class IncidentCorrelationResponse(BaseModel):
@@ -65,3 +66,30 @@ class IncidentListResponse(BaseModel):
     limit: int
     offset: int
     items: list[IncidentResponse]
+
+
+class IncidentLifecycleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description: str | None = Field(
+        default=None,
+        max_length=1000,
+    )
+
+
+class IncidentEventResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    incident_id: UUID
+    event_type: str
+    previous_status: str | None
+    new_status: str | None
+    description: str | None
+    actor_api_key_id: UUID | None
+    created_at: datetime
+
+
+class IncidentHistoryResponse(BaseModel):
+    incident_id: UUID
+    events: list[IncidentEventResponse]
