@@ -8,6 +8,7 @@ from app.api.v1.anomalies import router as anomalies_router
 from app.api.v1.incidents import router as incidents_router
 from app.api.v1.dependencies import router as dependencies_router
 from app.api.v1.root_causes import router as root_causes_router
+from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -15,6 +16,16 @@ app = FastAPI(
     description="AI-powered Cloud Reliability and Root-Cause Intelligence"
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-Key"],
+)
 
 app.include_router(
     health_router,

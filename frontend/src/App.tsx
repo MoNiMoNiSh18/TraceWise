@@ -26,6 +26,8 @@ import {
   YAxis,
 } from "recharts";
 
+import HealthConnection from "./components/HealthConnection";
+
 const telemetryData = [
   { time: "09:00", events: 120 },
   { time: "10:00", events: 180 },
@@ -200,6 +202,7 @@ function App() {
 
       <main className="min-w-0 flex-1 px-5 py-6 md:px-8">
         <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          <HealthConnection />
           <div>
             <div className="flex items-center gap-2 text-sm text-slate-500">
               <Cloud size={15} />
