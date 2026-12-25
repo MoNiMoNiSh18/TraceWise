@@ -26,6 +26,195 @@ from app.services.root_cause_ranking import (
     describe_dependency_relationship,
 )
 
+@pytest.mark.parametrize(
+    "endpoint,record",
+    [
+        (
+            "/api/v1/ingest/logs",
+            {
+                "level": "INFO",
+                "message": "   ",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            },
+        ),
+        (
+            "/api/v1/ingest/metrics",
+            {
+                "metric_name": "   ",
+                "value": 10,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            },
+        ),
+        (
+            "/api/v1/ingest/traces",
+            {
+                "trace_id": "a" * 32,
+                "span_id": "b" * 16,
+                "operation_name": "   ",
+                "started_at": datetime.now(timezone.utc).isoformat(),
+            },
+        ),
+    ],
+)
+def test_ingestion_rejects_whitespace_only_fields(
+    ingestion_setup,
+    endpoint,
+    record,
+):
+    response = ingestion_setup["client"].post(
+        endpoint,
+        json={
+            "service_id": str(ingestion_setup["service"].id),
+            "records": [record],
+        },
+        headers={"X-API-Key": ingestion_setup["raw_key"]},
+    )
+
+    assert response.status_code == 422
+
+def test_ingestion_rejects_oversized_metadata(ingestion_setup):
+    payload = {
+        "service_id": str(ingestion_setup["service"].id),
+        "records": [
+            {
+                "level": "INFO",
+                "message": "Metadata size test",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "attributes": {
+                    "large_value": "x" * (16 * 1024 + 100),
+                },
+            }
+        ],
+    }
+
+    response = ingestion_setup["client"].post(
+        "/api/v1/ingest/logs",
+        json=payload,
+        headers={"X-API-Key": ingestion_setup["raw_key"]},
+    )
+
+    assert response.status_code == 422
+
+def test_duplicate_trace_span_rejects_entire_batch(
+    ingestion_setup,
+):
+    client = ingestion_setup["client"]
+    db = ingestion_setup["db"]
+    service = ingestion_setup["service"]
+
+    headers = {
+        "X-API-Key": ingestion_setup["raw_key"],
+    }
+
+    now = datetime.now(timezone.utc)
+
+    existing_span = {
+        "trace_id": "a" * 32,
+        "span_id": "b" * 16,
+        "operation_name": "existing-operation",
+        "started_at": now.isoformat(),
+        "status": "OK",
+    }
+
+    initial_response = client.post(
+        "/api/v1/ingest/traces",
+        json={
+            "service_id": str(service.id),
+            "records": [existing_span],
+        },
+        headers=headers,
+    )
+
+    assert initial_response.status_code == 200
+    assert initial_response.json()["accepted"] == 1
+
+    new_span = {
+        "trace_id": "c" * 32,
+        "span_id": "d" * 16,
+        "operation_name": "new-operation",
+        "started_at": now.isoformat(),
+        "status": "OK",
+    }
+
+    duplicate_response = client.post(
+        "/api/v1/ingest/traces",
+        json={
+            "service_id": str(service.id),
+            "records": [
+                new_span,
+                existing_span,
+            ],
+        },
+        headers=headers,
+    )
+
+    assert duplicate_response.status_code == 409
+
+    db.expire_all()
+
+    new_span_count = db.scalar(
+        select(func.count(TraceSpan.id)).where(
+            TraceSpan.service_id == service.id,
+            TraceSpan.trace_id == "c" * 32,
+        )
+    )
+
+    assert new_span_count == 0
+
+def test_ingestion_accepts_exact_maximum_batch_size(
+    ingestion_setup,
+):
+    now = datetime.now(timezone.utc)
+
+    records = [
+        {
+            "level": "INFO",
+            "message": f"Batch record {index}",
+            "timestamp": now.isoformat(),
+        }
+        for index in range(500)
+    ]
+
+    response = ingestion_setup["client"].post(
+        "/api/v1/ingest/logs",
+        json={
+            "service_id": str(ingestion_setup["service"].id),
+            "records": records,
+        },
+        headers={
+            "X-API-Key": ingestion_setup["raw_key"],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["accepted"] == 500
+
+def test_ingestion_rejects_more_than_maximum_batch_size(
+    ingestion_setup,
+):
+    now = datetime.now(timezone.utc).isoformat()
+
+    records = [
+        {
+            "level": "INFO",
+            "message": f"Batch record {index}",
+            "timestamp": now,
+        }
+        for index in range(501)
+    ]
+
+    response = ingestion_setup["client"].post(
+        "/api/v1/ingest/logs",
+        json={
+            "service_id": str(ingestion_setup["service"].id),
+            "records": records,
+        },
+        headers={
+            "X-API-Key": ingestion_setup["raw_key"],
+        },
+    )
+
+    assert response.status_code == 422
 
 def test_new_anomaly_attaches_to_existing_incident(ingestion_setup):
     client = ingestion_setup["client"]

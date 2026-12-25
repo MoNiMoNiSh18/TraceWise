@@ -1,9 +1,46 @@
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
-
+import json
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+MAX_METADATA_BYTES = 16 * 1024
+MAX_METADATA_DEPTH = 8
+
+
+def validate_metadata(value: dict[str, Any]) -> dict[str, Any]:
+    def check_depth(item: Any, depth: int = 1) -> None:
+        if depth > MAX_METADATA_DEPTH:
+            raise ValueError(
+                f"Metadata nesting cannot exceed {MAX_METADATA_DEPTH} levels"
+            )
+
+        if isinstance(item, dict):
+            for child in item.values():
+                check_depth(child, depth + 1)
+
+        elif isinstance(item, list):
+            for child in item:
+                check_depth(child, depth + 1)
+
+    check_depth(value)
+
+    try:
+        serialized = json.dumps(
+            value,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Metadata must contain valid JSON values") from exc
+
+    if len(serialized) > MAX_METADATA_BYTES:
+        raise ValueError(
+            f"Metadata cannot exceed {MAX_METADATA_BYTES} bytes"
+        )
+
+    return value
 
 class TelemetryBatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -25,6 +62,20 @@ class LogRecord(BaseModel):
             raise ValueError("timestamp must include a timezone")
         return value
 
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, value):
+        if not value.strip():
+            raise ValueError("message cannot be blank")
+
+        return value
+
+
+    @field_validator("attributes")
+    @classmethod
+    def validate_attributes(cls, value):
+        return validate_metadata(value)
+
 
 class MetricRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -41,6 +92,20 @@ class MetricRecord(BaseModel):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("timestamp must include a timezone")
         return value
+
+    @field_validator("metric_name")
+    @classmethod
+    def validate_metric_name(cls, value):
+        if not value.strip():
+            raise ValueError("metric_name cannot be blank")
+
+        return value
+
+
+    @field_validator("labels")
+    @classmethod
+    def validate_labels(cls, value):
+        return validate_metadata(value)
 
 
 class TraceRecord(BaseModel):
@@ -71,6 +136,20 @@ class TraceRecord(BaseModel):
         if self.ended_at is not None and self.ended_at < self.started_at:
             raise ValueError("ended_at cannot precede started_at")
         return self
+
+    @field_validator("operation_name")
+    @classmethod
+    def validate_operation_name(cls, value):
+        if not value.strip():
+            raise ValueError("operation_name cannot be blank")
+
+        return value
+
+
+    @field_validator("attributes")
+    @classmethod
+    def validate_attributes(cls, value):
+        return validate_metadata(value)
 
 
 class LogBatch(TelemetryBatch):

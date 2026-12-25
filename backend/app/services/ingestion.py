@@ -1,7 +1,7 @@
-
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.models.resources import APIKey, Service
 from app.models.telemetry import LogEvent, MetricPoint, TraceSpan
@@ -58,9 +58,14 @@ def store_logs(
     try:
         db.add_all(records)
         db.commit()
-    except Exception:
+
+    except Exception as exc:
         db.rollback()
-        raise
+
+        raise HTTPException(
+            status_code=500,
+            detail="Telemetry ingestion failed. No records were stored.",
+        ) from exc
 
     return len(records)
 
@@ -89,9 +94,13 @@ def store_metrics(
     try:
         db.add_all(records)
         db.commit()
-    except Exception:
+    except Exception as exc:
         db.rollback()
-        raise
+
+        raise HTTPException(
+            status_code=500,
+            detail="Telemetry ingestion failed. No records were stored.",
+        ) from exc
 
     return len(records)
 
@@ -101,7 +110,11 @@ def store_traces(
     api_key: APIKey,
     batch: TraceBatch,
 ) -> int:
-    service = resolve_authorized_service(db, api_key, batch.service_id)
+    service = resolve_authorized_service(
+        db,
+        api_key,
+        batch.service_id,
+    )
 
     records = [
         TraceSpan(
@@ -123,6 +136,26 @@ def store_traces(
     try:
         db.add_all(records)
         db.commit()
+
+    except IntegrityError as exc:
+        db.rollback()
+
+        sqlstate = (
+            getattr(exc.orig, "sqlstate", None)
+            or getattr(exc.orig, "pgcode", None)
+        )
+
+        if sqlstate == "23505":
+            raise HTTPException(
+                status_code=409,
+                detail="One or more trace spans already exist for this service",
+            ) from exc
+
+        raise HTTPException(
+            status_code=500,
+            detail="Telemetry ingestion failed. No records were stored.",
+        ) from exc
+
     except Exception:
         db.rollback()
         raise
