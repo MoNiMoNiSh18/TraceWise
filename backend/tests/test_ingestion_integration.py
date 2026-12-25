@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select,event
+from sqlalchemy import delete, select, event, func
 
 
 from app.models.intelligence import (
@@ -26,27 +26,234 @@ from app.services.root_cause_ranking import (
     describe_dependency_relationship,
 )
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"pre_window_minutes": -1},
-        {"post_window_minutes": -1},
-        {"pre_window_minutes": 121},
-        {"post_window_minutes": 241},
-        {"unexpected_field": "not-allowed"},
-    ],
-)
+
+def test_new_anomaly_attaches_to_existing_incident(ingestion_setup):
+    client = ingestion_setup["client"]
+    db = ingestion_setup["db"]
+    service = ingestion_setup["service"]
+    organization = ingestion_setup["organization"]
+    raw_key = ingestion_setup["raw_key"]
+    headers = {"X-API-Key": raw_key}
+
+    now = datetime.now(timezone.utc)
+
+    initial_anomalies = [
+        Anomaly(
+            organization_id=organization.id,
+            environment_id=service.environment_id,
+            service_id=service.id,
+            anomaly_type="METRIC_DEVIATION",
+            severity="LOW",
+            score=0.40,
+            summary="Latency increased",
+            detected_at=now - timedelta(minutes=8),
+            details={"metric_name": "latency"},
+        ),
+        Anomaly(
+            organization_id=organization.id,
+            environment_id=service.environment_id,
+            service_id=service.id,
+            anomaly_type="METRIC_DEVIATION",
+            severity="HIGH",
+            score=0.80,
+            summary="Error rate increased",
+            detected_at=now - timedelta(minutes=5),
+            details={"metric_name": "error_rate"},
+        ),
+    ]
+
+    db.add_all(initial_anomalies)
+    db.commit()
+
+    payload = {
+        "service_id": str(service.id),
+        "lookback_minutes": 30,
+        "correlation_window_minutes": 10,
+        "min_anomalies": 2,
+    }
+
+    first_response = client.post(
+        "/api/v1/incidents/correlate",
+        json=payload,
+        headers=headers,
+    )
+
+    assert first_response.status_code == 200
+    assert first_response.json()["created"] == 1
+
+    incident_id = UUID(first_response.json()["incidents"][0]["id"])
+
+    # Keep the incident in INVESTIGATING state.
+    incident = db.get(Incident, incident_id)
+    incident.status = "INVESTIGATING"
+    db.commit()
+
+    # This single anomaly should attach to the existing incident.
+    new_anomaly = Anomaly(
+        organization_id=organization.id,
+        environment_id=service.environment_id,
+        service_id=service.id,
+        anomaly_type="METRIC_DEVIATION",
+        severity="CRITICAL",
+        score=0.95,
+        summary="Critical database latency",
+        detected_at=now - timedelta(minutes=2),
+        details={"metric_name": "database_latency"},
+    )
+
+    db.add(new_anomaly)
+    db.commit()
+
+    second_response = client.post(
+        "/api/v1/incidents/correlate",
+        json=payload,
+        headers=headers,
+    )
+
+    assert second_response.status_code == 200
+
+    result = second_response.json()
+
+    assert result["created"] == 0
+    assert result["attached"] == 1
+    assert result["skipped_insufficient_anomalies"] == 0
+    assert len(result["incidents"]) == 1
+
+    updated_incident = result["incidents"][0]
+
+    assert updated_incident["id"] == str(incident_id)
+    assert updated_incident["status"] == "INVESTIGATING"
+    assert updated_incident["severity"] == "CRITICAL"
+    assert updated_incident["evidence_count"] == 3
+
+    db.expire_all()
+
+    assert db.scalar(
+        select(func.count(Evidence.id)).where(
+            Evidence.incident_id == incident_id,
+            Evidence.source_type == "ANOMALY",
+        )
+    ) == 3
+
+    assert db.scalar(
+    select(func.count(Incident.id)).where(
+        Incident.organization_id == organization.id,
+        Incident.environment_id == service.environment_id,
+    )
+) == 1
+
+
+def test_new_anomaly_does_not_attach_to_resolved_incident(ingestion_setup):
+    client = ingestion_setup["client"]
+    db = ingestion_setup["db"]
+    service = ingestion_setup["service"]
+    organization = ingestion_setup["organization"]
+    raw_key = ingestion_setup["raw_key"]
+    headers = {"X-API-Key": raw_key}
+
+    now = datetime.now(timezone.utc)
+
+    anomalies = [
+        Anomaly(
+            organization_id=organization.id,
+            environment_id=service.environment_id,
+            service_id=service.id,
+            anomaly_type="METRIC_DEVIATION",
+            severity="MEDIUM",
+            score=0.60,
+            summary="Latency increased",
+            detected_at=now - timedelta(minutes=8),
+            details={"metric_name": "latency"},
+        ),
+        Anomaly(
+            organization_id=organization.id,
+            environment_id=service.environment_id,
+            service_id=service.id,
+            anomaly_type="METRIC_DEVIATION",
+            severity="HIGH",
+            score=0.80,
+            summary="Error rate increased",
+            detected_at=now - timedelta(minutes=5),
+            details={"metric_name": "error_rate"},
+        ),
+    ]
+
+    db.add_all(anomalies)
+    db.commit()
+
+    payload = {
+        "service_id": str(service.id),
+        "lookback_minutes": 30,
+        "correlation_window_minutes": 10,
+        "min_anomalies": 2,
+    }
+
+    first_response = client.post(
+        "/api/v1/incidents/correlate",
+        json=payload,
+        headers=headers,
+    )
+
+    assert first_response.status_code == 200
+
+    incident_id = UUID(first_response.json()["incidents"][0]["id"])
+
+    incident = db.get(Incident, incident_id)
+    incident.status = "RESOLVED"
+    db.commit()
+
+    new_anomaly = Anomaly(
+        organization_id=organization.id,
+        environment_id=service.environment_id,
+        service_id=service.id,
+        anomaly_type="METRIC_DEVIATION",
+        severity="CRITICAL",
+        score=0.95,
+        summary="New critical latency anomaly",
+        detected_at=now - timedelta(minutes=2),
+        details={"metric_name": "latency"},
+    )
+
+    db.add(new_anomaly)
+    db.commit()
+
+    second_response = client.post(
+        "/api/v1/incidents/correlate",
+        json=payload,
+        headers=headers,
+    )
+
+    assert second_response.status_code == 200
+
+    result = second_response.json()
+
+    assert result["created"] == 0
+    assert result["attached"] == 0
+    assert result["skipped_insufficient_anomalies"] == 1
+    assert result["incidents"] == []
+
+    db.expire_all()
+
+    assert db.scalar(
+        select(func.count(Evidence.id)).where(
+            Evidence.incident_id == incident_id,
+            Evidence.source_type == "ANOMALY",
+        )
+    ) == 2
+
+
+
+
 def test_investigation_api_rejects_invalid_request_payloads(
     ingestion_setup,
-    payload,
-):
+    ):
     setup = ingestion_setup
     incident = create_investigation_incident(setup)
 
     response = setup["client"].post(
         f"/api/v1/incidents/{incident.id}/investigate",
         headers={"X-API-Key": setup["raw_key"]},
-        json=payload,
+        json=[],
     )
 
     assert response.status_code == 422

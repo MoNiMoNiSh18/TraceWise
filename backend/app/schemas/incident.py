@@ -93,3 +93,11 @@ class IncidentEventResponse(BaseModel):
 class IncidentHistoryResponse(BaseModel):
     incident_id: UUID
     events: list[IncidentEventResponse]
+
+
+class IncidentCorrelationResponse(BaseModel):
+    created: int
+    attached: int = 0
+    skipped_insufficient_anomalies: int
+    skipped_already_correlated: int
+    incidents: list[IncidentResponse]
