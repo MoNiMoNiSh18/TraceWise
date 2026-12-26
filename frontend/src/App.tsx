@@ -27,6 +27,7 @@ import {
 } from "recharts";
 
 import HealthConnection from "./components/HealthConnection";
+import AuthGate from "./components/AuthGate";
 
 const telemetryData = [
   { time: "09:00", events: 120 },
@@ -195,7 +196,7 @@ function SeverityBadge({ severity }: { severity: string }) {
   );
 }
 
-function App() {
+function Dashboard() {
   return (
     <div className="flex min-h-screen bg-[#0b1120] text-slate-200">
       <Sidebar />
@@ -423,4 +424,10 @@ function App() {
   );
 }
 
-export default App;
+export default function App() {
+  return (
+    <AuthGate>
+      <Dashboard />
+    </AuthGate>
+  );
+}
