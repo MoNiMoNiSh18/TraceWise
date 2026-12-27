@@ -2,145 +2,172 @@
 
 **Understand failures. Find the cause. Restore reliability.**
 
-TraceWise is an early-stage cloud reliability and root-cause intelligence platform. It brings application logs, metrics, traces, service relationships, anomaly detection, incident management, and explainable root-cause ranking into one investigation workflow.
+TraceWise is an early-stage cloud reliability and root-cause intelligence platform. It brings application logs, metrics, distributed traces, service relationships, anomaly detection, incident management, and explainable root-cause ranking into one investigation workflow.
 
-> **Current status (25 December 2026):** The backend foundation and core reliability-investigation workflows are implemented. The latest user-reported full test run passed **81 tests**, and the changes were pushed to GitHub. The frontend, LLM-based investigation, cloud deployment, and production operations are not yet implemented.
+**Current status (27 December 2026):** The backend foundation and core reliability workflows are implemented. The React + TypeScript frontend is integrated with the live API. The latest reported full backend test run passed **89 tests**, and the frontend production build completed successfully. Advanced ML, LLM-based investigation, cloud deployment, and production operations remain future work.
 
 ## Contents
 
 - [Product workflow](#product-workflow)
-- [What is implemented](#what-is-implemented)
+- [Implemented functionality](#implemented-functionality)
 - [Architecture](#architecture)
-- [Technology](#technology)
+- [Technology stack](#technology-stack)
 - [Repository layout](#repository-layout)
 - [Local setup](#local-setup)
 - [API overview](#api-overview)
 - [Important engineering concepts](#important-engineering-concepts)
-- [Tests](#tests)
-- [Known limitations and next steps](#known-limitations-and-next-steps)
+- [Testing](#testing)
+- [Current limitations and roadmap](#current-limitations-and-roadmap)
 - [Security](#security)
 
 ## Product workflow
 
-The backend currently supports this workflow:
+TraceWise supports the following reliability investigation workflow:
 
-1. An application sends logs, metrics, and distributed trace spans to TraceWise.
-2. API-key authentication and scope checks authorize the request.
-3. The service and environment are resolved from the authenticated key; the client cannot choose another tenant.
+1. Applications send logs, metrics, and distributed trace spans to TraceWise.
+2. API-key authentication and scope checks authorize requests.
+3. The authenticated organization and environment determine resource access.
 4. Telemetry is validated and stored in PostgreSQL.
-5. Developers can query stored telemetry.
-6. A statistical detector compares recent metric values with a historical baseline and creates anomaly records.
-7. Related open anomalies can be correlated into incidents.
-8. A service dependency graph provides topology context.
-9. An investigation ranks plausible root-cause services using explicit heuristic factors.
-10. The incident summary, evidence timeline, root-cause candidates, and lifecycle history can be queried.
+5. Developers query telemetry through service and time filters.
+6. Statistical detection identifies unusual metric observations.
+7. Related anomalies can be correlated into incidents.
+8. Service dependency relationships provide topology context.
+9. Root-cause investigation ranks plausible services using explainable heuristic factors.
+10. Developers inspect incident evidence, timelines, candidate explanations, and lifecycle history through the dashboard.
 
-This produces **ranked hypotheses supported by recorded evidence**, not proof of causation.
+TraceWise produces **ranked hypotheses supported by recorded evidence**, not proof of causation.
 
-## What is implemented
+## Implemented functionality
 
-### Platform and security foundation
+### Backend platform and security
 
-- FastAPI application with `/api/v1` routes.
-- PostgreSQL persistence through SQLAlchemy and Psycopg.
-- Alembic schema migrations.
-- Organization, user, membership, environment, service, and API-key models.
-- API keys stored as SHA-256 hashes with lookup prefixes, scopes, expiry, and revocation support.
-- Organization and environment authorization checks.
-- Tenant-aware composite foreign keys for important relationships.
+- FastAPI application with versioned `/api/v1` routes.
+- PostgreSQL persistence using SQLAlchemy and Psycopg.
+- Alembic database migrations.
+- Organization, environment, service, and API-key resource foundations.
+- Scoped API-key authentication and authorization.
+- API-key hashes, lookup prefixes, expiry, and revocation support.
+- Organization and environment isolation.
+- Tenant-aware database relationships and constraints.
 
-### Telemetry
+### Telemetry ingestion and querying
 
-- Batch ingestion for logs, metrics, and traces.
-- Timezone-aware timestamps and strict request schemas.
+- Batch ingestion for logs, metrics, and distributed trace spans.
+- Timezone-aware timestamp validation.
 - Maximum batch size of 500 records.
 - Bounded JSON metadata validation.
-- Transaction rollback on failed writes.
-- Duplicate trace spans return HTTP `409 Conflict`; the complete trace batch is rolled back.
-- Logs and metrics are append-only.
-- Read endpoints support service/time filters and pagination.
+- Transaction rollback for failed writes.
+- Duplicate trace-span detection with HTTP `409 Conflict` and batch rollback.
+- Append-only logs and metrics.
+- Read endpoints with service filters, time filters, and pagination.
 
 ### Anomaly detection
 
-- Statistical metric-series detector using baseline mean and population standard deviation.
-- Metric series are separated by metric name and labels.
-- Z-score severity thresholds:
+- Statistical metric-series detection using baseline mean and population standard deviation.
+- Metric grouping by metric name and labels.
+- Z-score-based severity classification:
+  - 2 or higher: LOW
+  - 3 or higher: MEDIUM
+  - 4 or higher: HIGH
+  - 6 or higher: CRITICAL
+- Duplicate-detection safeguards when detection is rerun.
+- Special handling for deviations against zero-variance baselines.
 
-  | Absolute Z-score | Severity |
-  |---:|---|
-  | 2 or higher | LOW |
-  | 3 or higher | MEDIUM |
-  | 4 or higher | HIGH |
-  | 6 or higher | CRITICAL |
+The current detector is a deterministic statistical approach, not a trained predictive model.
 
-- Existing anomaly checks help avoid duplicate detections when detection is rerun.
-- A changed observation against a zero-variance baseline is treated as a critical deviation.
-- The detector is a deterministic MVP heuristic, not a trained predictive model.
+### Incident management and investigation
 
-### Incidents and investigation
+- Correlation of eligible open anomalies within configurable time windows.
+- Duplicate incident and evidence prevention.
+- Attachment of newly eligible anomalies to active incidents.
+- Incident severity escalation without silently changing lifecycle status.
+- Explicit lifecycle transitions: acknowledge, investigate, resolve, reopen, and close.
+- Lifecycle audit history through incident events.
+- Environment-aware service dependency management.
+- Root-cause candidate ranking using temporal precedence, dependency relevance, severity, and evidence coverage.
+- Distinction between direct anomaly evidence and contextual anomaly evidence.
+- Investigation summary and timeline endpoints.
 
-- Correlate open anomalies for a service within a configurable lookback and correlation window.
-- Prevent duplicate incident creation and duplicate anomaly evidence.
-- Attach newly eligible anomalies to existing active incidents.
-- Preserve resolved/closed incident states rather than silently reopening them.
-- Escalate incident severity while preserving its lifecycle status.
-- Environment-aware service dependency create/list/delete endpoints.
-- Root-cause ranking based on temporal precedence, dependency relevance, severity, and evidence coverage.
-- Original `ANOMALY` evidence is distinct from contextual `ANOMALY_CONTEXT` evidence.
-- Investigation reruns reuse contextual evidence and replace candidate rankings.
-- Incident summary and timeline endpoints.
-- Incident lifecycle transitions with an audit-event history.
+### Frontend dashboard
+
+The React + TypeScript frontend connects to the authenticated backend API.
+
+Implemented pages:
+
+- **Overview:** workspace metrics, registered services, telemetry activity, anomalies, and incidents.
+- **Services:** registered service information.
+- **Telemetry:** logs, metrics, traces, time-range selection, service selection, and activity visualization.
+- **Anomalies:** anomaly observations with severity, service, and status filters, plus sorting by time and score.
+- **Incidents:** incident listing and lifecycle management.
+- **Dependencies:** service relationship overview and dependency creation/deletion.
+- **Incident investigation:** root-cause candidates, supporting evidence, expandable timeline details, service dependencies, and lifecycle audit history.
+
+The frontend keeps the API key in application memory rather than persistent browser storage.
 
 ## Architecture
 
-TraceWise is currently a **modular monolith**. HTTP routing, validation, domain logic, and persistence are separated into API, schema, service, and model layers. A separate distributed architecture is not justified for this MVP yet.
+TraceWise currently follows a **modular monolith** architecture. API routing, validation, business logic, and database persistence are separated into dedicated layers.
 
 ```text
-Instrumented services
-    | logs / metrics / traces
-    v
+Applications and services
+        |
+        | Logs / Metrics / Traces
+        v
+React + TypeScript Dashboard
+        |
+        v
 FastAPI API (/api/v1)
-    |
-    +-- API-key authentication and scope authorization
-    +-- Pydantic request validation
-    +-- organization / environment / service authorization
-    v
+        |
+        +-- API-key authentication and scope authorization
+        +-- Pydantic request validation
+        +-- Organization / environment / service authorization
+        |
+        v
 Application services
-    |
-    +-- Telemetry ingestion and query
-    +-- Statistical anomaly detection
-    +-- Incident correlation and lifecycle
-    +-- Service dependency management
-    +-- Evidence timeline, summary, root-cause ranking
-    v
+        |
+        +-- Telemetry ingestion and querying
+        +-- Statistical anomaly detection
+        +-- Incident correlation and lifecycle
+        +-- Service dependency management
+        +-- Evidence timeline and investigation
+        +-- Explainable root-cause ranking
+        |
+        v
 PostgreSQL
-    |
-    +-- Identity and tenant resources
-    +-- Logs, metrics, traces
-    +-- Anomalies, incidents, evidence
-    +-- Dependency edges, root-cause candidates, incident events
+        |
+        +-- Organizations and environments
+        +-- Services and API keys
+        +-- Logs, metrics, and traces
+        +-- Anomalies and incidents
+        +-- Evidence and dependency relationships
+        +-- Root-cause candidates and incident events
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for component responsibilities and data flow.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for more detail.
 
-## Technology
+## Technology stack
 
 | Area | Technology | Status |
 |---|---|---|
-| API | Python, FastAPI | Implemented |
+| Backend language | Python | Implemented |
+| API framework | FastAPI | Implemented |
 | Validation | Pydantic v2 | Implemented |
 | ORM | SQLAlchemy | Implemented |
 | Migrations | Alembic | Implemented |
 | Database | PostgreSQL 17 | Implemented locally |
-| Driver | Psycopg 3 | Implemented |
+| Database driver | Psycopg 3 | Implemented |
 | Local database runtime | Docker Compose | Implemented |
-| Authentication | Scoped API keys, SHA-256 hashes | Implemented |
-| Tests | pytest, FastAPI TestClient, PostgreSQL integration tests | Implemented |
-| Frontend | React, TypeScript, Tailwind CSS | Planned |
-| Charts | Recharts (candidate) | Planned |
-| Advanced anomaly ML | Evaluation-led statistical/ML methods | Planned |
-| LLM investigation | Evidence-grounded GenAI layer | Planned |
-| Cloud/CI/CD | Cloud hosting and CI pipeline | Planned |
+| Authentication | Scoped API keys | Implemented |
+| Backend tests | pytest | Implemented |
+| Frontend | React + TypeScript + Vite | Implemented |
+| Styling | Tailwind CSS v4 | Implemented |
+| Routing | React Router | Implemented |
+| HTTP client | Axios | Implemented |
+| Charts | Recharts | Implemented |
+| Icons | Lucide React | Implemented |
+| Advanced anomaly ML | Statistical/ML evaluation | Planned |
+| GenAI investigation | Evidence-grounded LLM/RAG | Planned |
+| Deployment | Cloud hosting and CI/CD | Planned |
 
 ## Repository layout
 
@@ -148,19 +175,27 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for component responsibilities 
 TraceWise/
 ├── backend/
 │   ├── app/
-│   │   ├── api/v1/          # HTTP endpoints
-│   │   ├── core/            # Settings and API-key security
-│   │   ├── database/        # SQLAlchemy base and sessions
-│   │   ├── models/          # ORM entities and constraints
-│   │   ├── schemas/         # Pydantic request/response contracts
+│   │   ├── api/v1/          # Versioned API endpoints
+│   │   ├── core/            # Configuration and security
+│   │   ├── database/        # Database setup and sessions
+│   │   ├── models/          # SQLAlchemy models
+│   │   ├── schemas/         # Pydantic schemas
 │   │   ├── services/        # Business logic
-│   │   └── main.py          # FastAPI app and router registration
-│   ├── migrations/          # Alembic migration history
-│   ├── scripts/             # Local seed and maintenance scripts
-│   ├── tests/               # Unit and integration tests
+│   │   └── main.py          # FastAPI application
+│   ├── migrations/          # Alembic migrations
+│   ├── scripts/             # Development scripts
+│   ├── tests/               # Backend tests
 │   ├── alembic.ini
 │   ├── pytest.ini
 │   └── requirements.txt
+├── frontend/
+│   ├── src/
+│   │   ├── components/      # Dashboard and feature components
+│   │   ├── lib/             # API client and types
+│   │   ├── App.tsx
+│   │   └── main.tsx
+│   ├── package.json
+│   └── vite.config.ts
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   ├── BACKEND_GUIDE.md
@@ -169,6 +204,8 @@ TraceWise/
 │   ├── PRD.md
 │   ├── ROOT_CAUSE_RANKING.md
 │   └── SERVICE_DEPENDENCIES.md
+├── infrastructure/
+├── scripts/
 ├── docker-compose.yml
 ├── .env.example
 └── README.md
@@ -176,41 +213,44 @@ TraceWise/
 
 ## Local setup
 
-The commands below use Windows Command Prompt (CMD). Run commands from the indicated directory.
+The commands below use Windows Command Prompt (CMD).
 
 ### Prerequisites
 
 - Git
 - Docker Desktop with Docker Compose
-- Python compatible with the pinned dependencies
-- A terminal
+- Python compatible with the backend dependencies
+- Node.js and npm
 
-### 1. Clone and configure PostgreSQL
+### 1. Clone the repository
 
 ```cmd
 git clone https://github.com/MoNiMoNiSh18/TraceWise.git
 cd TraceWise
+```
+
+### 2. Configure the database
+
+Copy the example environment file:
+
+```cmd
 copy .env.example .env
 ```
 
-Edit the root `.env` with local-only values:
+Configure local PostgreSQL values in the root `.env` file.
 
-```env
-POSTGRES_DB=tracewise_db
-POSTGRES_USER=tracewise_user
-POSTGRES_PASSWORD=replace_with_a_local_password
-```
-
-Start the database:
+Start PostgreSQL:
 
 ```cmd
 docker compose up -d postgres
 docker compose ps
 ```
 
-The Compose file maps host port `5433` to container port `5432`. Wait until PostgreSQL reports healthy.
+Wait for the database container to become healthy.
 
-### 2. Create the backend environment
+Check the port mapping in `docker-compose.yml` and ensure the backend database URL uses the corresponding host port.
+
+### 3. Set up the backend
 
 ```cmd
 cd backend
@@ -220,115 +260,112 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-Create `backend/.env` using the same credentials as the root `.env`:
+Configure `backend/.env` with the appropriate local `DATABASE_URL` and settings required by the application.
 
-```env
-DATABASE_URL=postgresql+psycopg://tracewise_user:replace_with_a_local_password@127.0.0.1:5433/tracewise_db
-```
-
-Do not commit either `.env` file.
-
-### 3. Apply migrations
-
-From `TraceWise\backend` with `.venv` active:
+Apply migrations:
 
 ```cmd
 alembic upgrade head
 ```
 
-### 4. Seed development data
+### 4. Start the backend API
 
-```cmd
-python -m scripts.seed_dev_data
-```
-
-The development seed script creates local organization/environment/service data and generates an API key. The raw key is displayed once. Store it securely; do not paste it into source files, commits, screenshots, or chat.
-
-Optional demo data scripts include:
-
-```cmd
-python -m scripts.seed_anomaly_demo
-python -m scripts.seed_multiservice_demo
-```
-
-Read each script before running it again against an existing database. These scripts create synthetic development data, not production telemetry or model-evaluation datasets.
-
-### 5. Run the API
-
-From `TraceWise\backend`:
+From the `backend` directory:
 
 ```cmd
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-- API root: `http://127.0.0.1:8000/`
-- Health: `http://127.0.0.1:8000/api/v1/health`
-- Swagger UI: `http://127.0.0.1:8000/docs`
-- OpenAPI JSON: `http://127.0.0.1:8000/openapi.json`
+Useful URLs:
 
-Use Swagger's **Authorize** control or send the `X-API-Key` header when calling protected endpoints.
+- API health: `http://localhost:8000/api/v1/health`
+- Swagger documentation: `http://localhost:8000/docs`
+- OpenAPI schema: `http://localhost:8000/openapi.json`
+
+Use the development seed scripts when a local development workspace and demo data are needed. Review a seed script before running it against an existing database.
+
+### 5. Set up the frontend
+
+Open a second CMD terminal:
+
+```cmd
+cd /d C:\Users\HP\Desktop\Projects\TraceWise\frontend
+npm install
+```
+
+Configure `frontend/.env.local`:
+
+```env
+VITE_API_BASE_URL=http://localhost:8000/api/v1
+```
+
+Start the frontend:
+
+```cmd
+npm run dev
+```
+
+Open the Vite URL shown in the terminal, normally:
+
+`http://localhost:5173`
+
+Authenticate using a development API key with the required read and write scopes.
 
 ## API overview
 
-All endpoints are under `/api/v1`. The exact request/response models are visible in Swagger at `/docs`.
+All backend routes are under `/api/v1`. Consult Swagger at `/docs` for exact request and response schemas.
 
-| Method | Endpoint | Scope | Purpose |
-|---|---|---|---|
-| GET | `/health` | Public | Health check |
-| POST | `/ingest/logs` | `logs:write` | Batch log ingestion |
-| POST | `/ingest/metrics` | `metrics:write` | Batch metric ingestion |
-| POST | `/ingest/traces` | `traces:write` | Batch trace-span ingestion |
-| GET | `/telemetry/logs` | `logs:read` | Query logs |
-| GET | `/telemetry/metrics` | `metrics:read` | Query metrics |
-| GET | `/telemetry/traces` | `traces:read` | Query traces |
-| POST | `/anomalies/detect` | `anomalies:write` | Run metric anomaly detection |
-| GET | `/anomalies` | `anomalies:read` | List anomalies |
-| POST | `/incidents/correlate` | `incidents:write` | Correlate anomalies into incidents |
-| GET | `/incidents` | `incidents:read` | List incidents |
-| POST | `/incidents/{id}/acknowledge` | `incidents:write` | Acknowledge an incident |
-| POST | `/incidents/{id}/lifecycle/investigate` | `incidents:write` | Change lifecycle status to investigating |
-| POST | `/incidents/{id}/resolve` | `incidents:write` | Resolve an incident |
-| POST | `/incidents/{id}/reopen` | `incidents:write` | Reopen a resolved incident |
-| POST | `/incidents/{id}/close` | `incidents:write` | Close a resolved incident |
-| GET | `/incidents/{id}/history` | `incidents:read` | Read lifecycle audit events |
-| GET | `/dependencies` | `dependencies:read` | List service dependencies |
-| POST | `/dependencies` | `dependencies:write` | Create a dependency |
-| DELETE | `/dependencies/{id}` | `dependencies:write` | Delete a dependency |
-| POST | `/incidents/{id}/investigate` | `incidents:write` | Run root-cause investigation |
-| GET | `/incidents/{id}/root-causes` | `incidents:read` | Read ranked candidates |
-| GET | `/incidents/{id}/timeline` | `incidents:read` | Read investigation timeline |
-| GET | `/incidents/{id}/summary` | `incidents:read` | Read investigation summary |
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/health` | Health check |
+| POST | `/ingest/logs` | Ingest logs |
+| POST | `/ingest/metrics` | Ingest metrics |
+| POST | `/ingest/traces` | Ingest trace spans |
+| GET | `/telemetry/logs` | Query logs |
+| GET | `/telemetry/metrics` | Query metrics |
+| GET | `/telemetry/traces` | Query traces |
+| GET | `/services` | List services |
+| POST | `/anomalies/detect` | Run anomaly detection |
+| GET | `/anomalies` | List anomalies |
+| POST | `/incidents/correlate` | Correlate anomalies |
+| GET | `/incidents` | List incidents |
+| POST | `/incidents/{id}/acknowledge` | Acknowledge incident |
+| POST | `/incidents/{id}/lifecycle/investigate` | Change lifecycle status |
+| POST | `/incidents/{id}/resolve` | Resolve incident |
+| POST | `/incidents/{id}/reopen` | Reopen incident |
+| POST | `/incidents/{id}/close` | Close incident |
+| GET | `/incidents/{id}/history` | Read lifecycle history |
+| POST | `/dependencies` | Create dependency |
+| GET | `/dependencies` | List dependencies |
+| DELETE | `/dependencies/{id}` | Delete dependency |
+| POST | `/incidents/{id}/investigate` | Run root-cause investigation |
+| GET | `/incidents/{id}/root-causes` | Read ranked candidates |
+| GET | `/incidents/{id}/timeline` | Read investigation timeline |
+| GET | `/incidents/{id}/summary` | Read investigation summary |
 
-**Important route distinction:** `/incidents/{id}/investigate` runs root-cause analysis. `/incidents/{id}/lifecycle/investigate` changes the incident's lifecycle status. They are different operations.
+**Important route distinction:** `/incidents/{id}/investigate` runs root-cause analysis. `/incidents/{id}/lifecycle/investigate` changes the incident lifecycle status. These are separate operations.
 
-### Telemetry ingestion contract
-
-- A batch contains a `service_id` and between 1 and 500 records.
-- Timestamps must include a timezone.
-- Metric values must be finite numbers.
-- Trace IDs and span IDs must match the required hexadecimal lengths.
-- Trace end time cannot precede start time.
-- Metadata is JSON data with bounded size and nesting.
-- Service ownership is derived from the API key's organization/environment scope.
-- Duplicate trace-span identity returns `409 Conflict` and rolls back the entire submitted trace batch.
+Protected routes require an API key and the appropriate scope.
 
 ## Important engineering concepts
 
 ### Tenant isolation
 
-An API key identifies an organization and may optionally be restricted to one environment. Every protected query must respect those boundaries. Composite foreign keys add database-level protection, but do not replace application authorization.
+An API key identifies an organization and may be restricted to a specific environment. Protected queries must enforce these boundaries. Database constraints provide additional protection but do not replace application-level authorization.
 
 ### Anomaly detection
 
-The detector groups metric points by metric name and labels. It uses historical baseline mean and population standard deviation to calculate an absolute Z-score. Thresholds are initial heuristics and have not been established as production-grade alert thresholds.
+The detector groups metric points by metric name and labels. It compares recent observations against a historical baseline using the absolute Z-score.
+
+The thresholds are initial heuristics and require evaluation against representative datasets before being used as production alert thresholds.
 
 ### Incident correlation
 
-Only eligible open anomalies in the requested service and time range are considered. Correlation groups anomalies by time proximity. The implementation also handles repeated requests, newly arriving anomalies, evidence uniqueness, active incident attachment, and concurrent correlation safeguards.
+Eligible open anomalies are grouped by service and time proximity. Correlation safeguards address repeated requests, duplicate evidence, active incident attachment, severity escalation, and concurrent execution.
 
 ### Root-cause ranking
 
-The current deterministic weighted heuristic uses:
+The current deterministic weighted heuristic uses four factors:
 
 | Factor | Weight |
 |---|---:|
@@ -337,44 +374,70 @@ The current deterministic weighted heuristic uses:
 | Anomaly severity | 0.25 |
 | Evidence coverage | 0.15 |
 
-The score is **not a probability** and does not establish causality. Direct dependency neighbors are considered; trace-span causal analysis is not yet part of the ranker. See [docs/ROOT_CAUSE_RANKING.md](docs/ROOT_CAUSE_RANKING.md).
+The resulting score is **not a probability** and does not establish causality. The current implementation uses direct dependency context and recorded anomaly evidence; it does not yet perform full distributed-trace causal analysis.
 
-### Incident lifecycle and history
+See [docs/ROOT_CAUSE_RANKING.md](docs/ROOT_CAUSE_RANKING.md).
 
-Incidents can be acknowledged, moved into investigation, resolved, reopened, and closed subject to explicit transition rules. Lifecycle changes create `IncidentEvent` records with previous/new status, event type, optional description, actor API-key reference, and timestamp.
+### Incident lifecycle and audit history
 
-## Tests
+Incident lifecycle transitions are explicit and recorded as audit events. History includes event type, previous and new status, description, actor reference when available, and timestamp.
 
-Run from `TraceWise\backend` with the virtual environment activated:
+## Testing
+
+### Backend
+
+Run from the `backend` directory with the virtual environment activated:
 
 ```cmd
 python -m pytest -q
 ```
 
-**Latest reported result:** 81 tests passed (25 December 2026). This is the result reported after completing telemetry-ingestion hardening. Re-run the suite in your own working tree after pulling changes or modifying code.
+The latest full backend test result reported during development was **89 passing tests**. Re-run the suite after pulling changes or modifying code.
 
-Integration tests require a working PostgreSQL test configuration. Use a disposable test database. Never point destructive test setup at production data.
+### Frontend
 
-## Known limitations and next steps
+Run from the `frontend` directory:
 
-The backend has a broad functional foundation, but TraceWise is not production-ready.
+```cmd
+npm run build
+```
 
-- No React frontend or end-user dashboard yet.
-- No LLM-based investigation or RAG layer yet.
-- No background worker/scheduler for continuous anomaly detection or correlation.
-- No production deployment, CI/CD pipeline, or managed secrets setup yet.
-- No mature rate limiting, quotas, billing, retention, partitioning, or tenant usage controls.
-- Statistical thresholds and root-cause weights need evaluation against labeled, repeatable incident datasets.
-- Root-cause ranking uses direct dependency context and anomaly evidence; it does not prove causality.
-- Authentication currently centers on API keys for service-to-platform access; interactive user authentication and organization administration need further work.
+The production build has completed successfully during frontend integration.
 
-Recommended next phase: preserve the completed backend as a stable baseline, then build the React + TypeScript frontend and integrate it with the existing API contracts. Avoid adding infrastructure such as Kafka or Kubernetes until measured requirements justify it.
+## Current limitations and roadmap
+
+TraceWise has a working local application foundation, but it is not yet production-ready.
+
+### Implemented
+
+- Backend API and PostgreSQL persistence.
+- Tenant-aware API-key authentication.
+- Telemetry ingestion and querying.
+- Statistical anomaly detection.
+- Incident correlation and lifecycle management.
+- Service dependency management.
+- Explainable root-cause ranking.
+- React dashboard integrated with the backend.
+- Investigation evidence, timelines, and audit history.
+
+### Future work
+
+- Evaluate and introduce advanced anomaly-detection models where they demonstrate measurable value.
+- Add evidence-grounded LLM investigation and retrieval-augmented generation.
+- Improve distributed-trace and service-topology reasoning.
+- Add automated background processing and scheduled detection.
+- Complete cloud deployment and CI/CD.
+- Introduce production-grade rate limits, quotas, retention policies, monitoring, and operational controls.
+- Evaluate root-cause ranking against labeled incident datasets.
+- Complete interactive user authentication and organization administration.
+
+The project will prioritize a reliable, testable MVP before introducing distributed infrastructure such as Kafka or Kubernetes.
 
 ## Security
 
-- Never commit `.env`, raw API keys, passwords, or production credentials.
-- Keep `.env.example` values as placeholders only.
-- Do not use development seed credentials in production.
-- Rotate credentials if they have been included in a shared archive, screenshot, commit, or message.
+- Never commit `.env`, API keys, passwords, or production credentials.
+- Keep `.env.example` values as placeholders.
+- Do not use development credentials in production.
+- Rotate credentials if they are exposed in a commit, screenshot, archive, or message.
 - Back up persistent database data before destructive operations.
-- `docker compose down -v` removes the PostgreSQL volume and its data; do not run it unless you intentionally want to destroy that local database.
+- Be careful with `docker compose down -v`: it removes Compose-managed volumes and can delete local PostgreSQL data.
