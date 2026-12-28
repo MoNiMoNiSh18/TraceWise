@@ -16,6 +16,7 @@ app = FastAPI(
     version=settings.APP_VERSION,
     description="AI-powered Cloud Reliability and Root-Cause Intelligence"
 )
+print("TraceWise allowed CORS origins:", settings.cors_origins_list)
 
 app.add_middleware(
     CORSMiddleware,
@@ -24,6 +25,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-API-Key"],
 )
+
 
 app.include_router(
     health_router,
