@@ -1,0 +1,935 @@
+{
+    "evaluation": "TraceWise Root-Cause Ranking",
+    "evaluation_type": "deterministic synthetic evaluation",
+    "scenarios": 20,
+    "top1_accuracy": 0.45,
+    "top3_accuracy": 1.0,
+    "mean_reciprocal_rank": 0.7083,
+    "rank_distribution": {
+        "1": 9,
+        "2": 9,
+        "3": 2
+    },
+    "scenario_type_summary": {
+        "upstream_dependency": {
+            "scenarios": 4,
+            "top1_correct": 2,
+            "top1_accuracy": 0.5
+        },
+        "downstream_dependent": {
+            "scenarios": 4,
+            "top1_correct": 2,
+            "top1_accuracy": 0.5
+        },
+        "direct_root_evidence": {
+            "scenarios": 4,
+            "top1_correct": 3,
+            "top1_accuracy": 0.75
+        },
+        "multiple_impacted_services": {
+            "scenarios": 4,
+            "top1_correct": 2,
+            "top1_accuracy": 0.5
+        },
+        "competing_dependencies": {
+            "scenarios": 4,
+            "top1_correct": 0,
+            "top1_accuracy": 0.0
+        }
+    },
+    "results": [
+        {
+            "scenario": 1,
+            "scenario_type": "upstream_dependency",
+            "root_severity": "CRITICAL",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "root-service",
+            "actual_rank": 1,
+            "top1_correct": true,
+            "top3_correct": true,
+            "reciprocal_rank": 1.0,
+            "ranking": [
+                "root-service",
+                "neighbor-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "root-service": 0.875,
+                "neighbor-service": 0.8125,
+                "impacted-service": 0.7
+            },
+            "factors": {
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.1667
+                },
+                "neighbor-service": {
+                    "temporal_precedence": 0.9,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.5,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 1.0
+                }
+            }
+        },
+        {
+            "scenario": 2,
+            "scenario_type": "downstream_dependent",
+            "root_severity": "HIGH",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "root-service",
+            "actual_rank": 1,
+            "top1_correct": true,
+            "top3_correct": true,
+            "reciprocal_rank": 1.0,
+            "ranking": [
+                "root-service",
+                "neighbor-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "root-service": 0.6975,
+                "neighbor-service": 0.6642,
+                "impacted-service": 0.6083
+            },
+            "factors": {
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "neighbor-service": {
+                    "temporal_precedence": 0.8667,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 3,
+            "scenario_type": "direct_root_evidence",
+            "root_severity": "MEDIUM",
+            "candidate_count": 3,
+            "direct_service_count": 2,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "root-service",
+            "actual_rank": 1,
+            "top1_correct": true,
+            "top3_correct": true,
+            "reciprocal_rank": 1.0,
+            "ranking": [
+                "root-service",
+                "neighbor-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "root-service": 0.775,
+                "neighbor-service": 0.7625,
+                "impacted-service": 0.6433
+            },
+            "factors": {
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.5,
+                    "evidence_coverage": 0.3333
+                },
+                "neighbor-service": {
+                    "temporal_precedence": 0.8,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.1667
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 4,
+            "scenario_type": "multiple_impacted_services",
+            "root_severity": "LOW",
+            "candidate_count": 4,
+            "direct_service_count": 2,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "neighbor-service",
+            "actual_rank": 2,
+            "top1_correct": false,
+            "top3_correct": true,
+            "reciprocal_rank": 0.5,
+            "ranking": [
+                "neighbor-service",
+                "root-service",
+                "impacted-service",
+                "impacted-service-b"
+            ],
+            "scores": {
+                "neighbor-service": 0.7787,
+                "root-service": 0.6875,
+                "impacted-service": 0.628,
+                "impacted-service-b": 0.5985
+            },
+            "factors": {
+                "neighbor-service": {
+                    "temporal_precedence": 0.7647,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.25,
+                    "evidence_coverage": 0.1667
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.4118,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                },
+                "impacted-service-b": {
+                    "temporal_precedence": 0.2941,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 5,
+            "scenario_type": "competing_dependencies",
+            "root_severity": "CRITICAL",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "neighbor-service",
+            "actual_rank": 2,
+            "top1_correct": false,
+            "top3_correct": true,
+            "reciprocal_rank": 0.5,
+            "ranking": [
+                "neighbor-service",
+                "root-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "neighbor-service": 0.9083,
+                "root-service": 0.875,
+                "impacted-service": 0.6083
+            },
+            "factors": {
+                "neighbor-service": {
+                    "temporal_precedence": 0.9333,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.5
+                },
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.1667
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 6,
+            "scenario_type": "upstream_dependency",
+            "root_severity": "HIGH",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "root-service",
+            "actual_rank": 1,
+            "top1_correct": true,
+            "top3_correct": true,
+            "reciprocal_rank": 1.0,
+            "ranking": [
+                "root-service",
+                "neighbor-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "root-service": 0.8125,
+                "neighbor-service": 0.8125,
+                "impacted-service": 0.7
+            },
+            "factors": {
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.1667
+                },
+                "neighbor-service": {
+                    "temporal_precedence": 0.9,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.5,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 1.0
+                }
+            }
+        },
+        {
+            "scenario": 7,
+            "scenario_type": "downstream_dependent",
+            "root_severity": "MEDIUM",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "neighbor-service",
+            "actual_rank": 2,
+            "top1_correct": false,
+            "top3_correct": true,
+            "reciprocal_rank": 0.5,
+            "ranking": [
+                "neighbor-service",
+                "root-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "neighbor-service": 0.6642,
+                "root-service": 0.635,
+                "impacted-service": 0.6083
+            },
+            "factors": {
+                "neighbor-service": {
+                    "temporal_precedence": 0.8667,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 0.5,
+                    "evidence_coverage": 0.3333
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 8,
+            "scenario_type": "direct_root_evidence",
+            "root_severity": "LOW",
+            "candidate_count": 3,
+            "direct_service_count": 2,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "neighbor-service",
+            "actual_rank": 2,
+            "top1_correct": false,
+            "top3_correct": true,
+            "reciprocal_rank": 0.5,
+            "ranking": [
+                "neighbor-service",
+                "root-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "neighbor-service": 0.7625,
+                "root-service": 0.7125,
+                "impacted-service": 0.6433
+            },
+            "factors": {
+                "neighbor-service": {
+                    "temporal_precedence": 0.8,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.1667
+                },
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.25,
+                    "evidence_coverage": 0.3333
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 9,
+            "scenario_type": "multiple_impacted_services",
+            "root_severity": "CRITICAL",
+            "candidate_count": 4,
+            "direct_service_count": 2,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "root-service",
+            "actual_rank": 1,
+            "top1_correct": true,
+            "top3_correct": true,
+            "reciprocal_rank": 1.0,
+            "ranking": [
+                "root-service",
+                "neighbor-service",
+                "impacted-service",
+                "impacted-service-b"
+            ],
+            "scores": {
+                "root-service": 0.875,
+                "neighbor-service": 0.7787,
+                "impacted-service": 0.628,
+                "impacted-service-b": 0.5985
+            },
+            "factors": {
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.1667
+                },
+                "neighbor-service": {
+                    "temporal_precedence": 0.7647,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.4118,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                },
+                "impacted-service-b": {
+                    "temporal_precedence": 0.2941,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 10,
+            "scenario_type": "competing_dependencies",
+            "root_severity": "HIGH",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "neighbor-service",
+            "actual_rank": 2,
+            "top1_correct": false,
+            "top3_correct": true,
+            "reciprocal_rank": 0.5,
+            "ranking": [
+                "neighbor-service",
+                "root-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "neighbor-service": 0.9083,
+                "root-service": 0.8125,
+                "impacted-service": 0.6083
+            },
+            "factors": {
+                "neighbor-service": {
+                    "temporal_precedence": 0.9333,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.5
+                },
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.1667
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 11,
+            "scenario_type": "upstream_dependency",
+            "root_severity": "MEDIUM",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "neighbor-service",
+            "actual_rank": 2,
+            "top1_correct": false,
+            "top3_correct": true,
+            "reciprocal_rank": 0.5,
+            "ranking": [
+                "neighbor-service",
+                "root-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "neighbor-service": 0.8125,
+                "root-service": 0.75,
+                "impacted-service": 0.7
+            },
+            "factors": {
+                "neighbor-service": {
+                    "temporal_precedence": 0.9,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.5,
+                    "evidence_coverage": 0.1667
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.5,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 1.0
+                }
+            }
+        },
+        {
+            "scenario": 12,
+            "scenario_type": "downstream_dependent",
+            "root_severity": "LOW",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "neighbor-service",
+            "actual_rank": 3,
+            "top1_correct": false,
+            "top3_correct": true,
+            "reciprocal_rank": 0.3333333333333333,
+            "ranking": [
+                "neighbor-service",
+                "impacted-service",
+                "root-service"
+            ],
+            "scores": {
+                "neighbor-service": 0.6642,
+                "impacted-service": 0.6083,
+                "root-service": 0.5725
+            },
+            "factors": {
+                "neighbor-service": {
+                    "temporal_precedence": 0.8667,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                },
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 0.25,
+                    "evidence_coverage": 0.3333
+                }
+            }
+        },
+        {
+            "scenario": 13,
+            "scenario_type": "direct_root_evidence",
+            "root_severity": "CRITICAL",
+            "candidate_count": 3,
+            "direct_service_count": 2,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "root-service",
+            "actual_rank": 1,
+            "top1_correct": true,
+            "top3_correct": true,
+            "reciprocal_rank": 1.0,
+            "ranking": [
+                "root-service",
+                "neighbor-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "root-service": 0.9,
+                "neighbor-service": 0.7625,
+                "impacted-service": 0.6433
+            },
+            "factors": {
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.3333
+                },
+                "neighbor-service": {
+                    "temporal_precedence": 0.8,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.1667
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 14,
+            "scenario_type": "multiple_impacted_services",
+            "root_severity": "HIGH",
+            "candidate_count": 4,
+            "direct_service_count": 2,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "root-service",
+            "actual_rank": 1,
+            "top1_correct": true,
+            "top3_correct": true,
+            "reciprocal_rank": 1.0,
+            "ranking": [
+                "root-service",
+                "neighbor-service",
+                "impacted-service",
+                "impacted-service-b"
+            ],
+            "scores": {
+                "root-service": 0.8125,
+                "neighbor-service": 0.7787,
+                "impacted-service": 0.628,
+                "impacted-service-b": 0.5985
+            },
+            "factors": {
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.1667
+                },
+                "neighbor-service": {
+                    "temporal_precedence": 0.7647,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.4118,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                },
+                "impacted-service-b": {
+                    "temporal_precedence": 0.2941,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 15,
+            "scenario_type": "competing_dependencies",
+            "root_severity": "MEDIUM",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "neighbor-service",
+            "actual_rank": 2,
+            "top1_correct": false,
+            "top3_correct": true,
+            "reciprocal_rank": 0.5,
+            "ranking": [
+                "neighbor-service",
+                "root-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "neighbor-service": 0.9083,
+                "root-service": 0.75,
+                "impacted-service": 0.6083
+            },
+            "factors": {
+                "neighbor-service": {
+                    "temporal_precedence": 0.9333,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.5
+                },
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.5,
+                    "evidence_coverage": 0.1667
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 16,
+            "scenario_type": "upstream_dependency",
+            "root_severity": "LOW",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "neighbor-service",
+            "actual_rank": 3,
+            "top1_correct": false,
+            "top3_correct": true,
+            "reciprocal_rank": 0.3333333333333333,
+            "ranking": [
+                "neighbor-service",
+                "impacted-service",
+                "root-service"
+            ],
+            "scores": {
+                "neighbor-service": 0.8125,
+                "impacted-service": 0.7,
+                "root-service": 0.6875
+            },
+            "factors": {
+                "neighbor-service": {
+                    "temporal_precedence": 0.9,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.5,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 1.0
+                },
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.25,
+                    "evidence_coverage": 0.1667
+                }
+            }
+        },
+        {
+            "scenario": 17,
+            "scenario_type": "downstream_dependent",
+            "root_severity": "CRITICAL",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "root-service",
+            "actual_rank": 1,
+            "top1_correct": true,
+            "top3_correct": true,
+            "reciprocal_rank": 1.0,
+            "ranking": [
+                "root-service",
+                "neighbor-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "root-service": 0.76,
+                "neighbor-service": 0.6642,
+                "impacted-service": 0.6083
+            },
+            "factors": {
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.3333
+                },
+                "neighbor-service": {
+                    "temporal_precedence": 0.8667,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 18,
+            "scenario_type": "direct_root_evidence",
+            "root_severity": "HIGH",
+            "candidate_count": 3,
+            "direct_service_count": 2,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "root-service",
+            "actual_rank": 1,
+            "top1_correct": true,
+            "top3_correct": true,
+            "reciprocal_rank": 1.0,
+            "ranking": [
+                "root-service",
+                "neighbor-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "root-service": 0.8375,
+                "neighbor-service": 0.7625,
+                "impacted-service": 0.6433
+            },
+            "factors": {
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "neighbor-service": {
+                    "temporal_precedence": 0.8,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.1667
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.6,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 19,
+            "scenario_type": "multiple_impacted_services",
+            "root_severity": "MEDIUM",
+            "candidate_count": 4,
+            "direct_service_count": 2,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "neighbor-service",
+            "actual_rank": 2,
+            "top1_correct": false,
+            "top3_correct": true,
+            "reciprocal_rank": 0.5,
+            "ranking": [
+                "neighbor-service",
+                "root-service",
+                "impacted-service",
+                "impacted-service-b"
+            ],
+            "scores": {
+                "neighbor-service": 0.7787,
+                "root-service": 0.75,
+                "impacted-service": 0.628,
+                "impacted-service-b": 0.5985
+            },
+            "factors": {
+                "neighbor-service": {
+                    "temporal_precedence": 0.7647,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.75,
+                    "evidence_coverage": 0.3333
+                },
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.5,
+                    "evidence_coverage": 0.1667
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.4118,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                },
+                "impacted-service-b": {
+                    "temporal_precedence": 0.2941,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        },
+        {
+            "scenario": 20,
+            "scenario_type": "competing_dependencies",
+            "root_severity": "LOW",
+            "candidate_count": 3,
+            "direct_service_count": 1,
+            "actual_root_cause": "root-service",
+            "predicted_top1": "neighbor-service",
+            "actual_rank": 2,
+            "top1_correct": false,
+            "top3_correct": true,
+            "reciprocal_rank": 0.5,
+            "ranking": [
+                "neighbor-service",
+                "root-service",
+                "impacted-service"
+            ],
+            "scores": {
+                "neighbor-service": 0.9083,
+                "root-service": 0.6875,
+                "impacted-service": 0.6083
+            },
+            "factors": {
+                "neighbor-service": {
+                    "temporal_precedence": 0.9333,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.5
+                },
+                "root-service": {
+                    "temporal_precedence": 1.0,
+                    "dependency_relevance": 1.0,
+                    "anomaly_severity": 0.25,
+                    "evidence_coverage": 0.1667
+                },
+                "impacted-service": {
+                    "temporal_precedence": 0.3333,
+                    "dependency_relevance": 0.5,
+                    "anomaly_severity": 1.0,
+                    "evidence_coverage": 0.6667
+                }
+            }
+        }
+    ],
+    "limitations": "This evaluation uses controlled synthetic scenarios and production-style candidate discovery and evidence classification. It tests the ranking functions, not database retrieval, the full incident investigation API, or real production incidents. Results must not be interpreted as production root-cause accuracy."
+}

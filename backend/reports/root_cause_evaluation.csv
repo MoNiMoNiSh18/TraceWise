@@ -1,0 +1,21 @@
+scenario,scenario_type,root_severity,candidate_count,direct_service_count,actual_root_cause,predicted_top1,actual_rank,top1_correct,top3_correct,reciprocal_rank,ranking
+1,upstream_dependency,CRITICAL,3,1,root-service,root-service,1,True,True,1.0,root-service > neighbor-service > impacted-service
+2,downstream_dependent,HIGH,3,1,root-service,root-service,1,True,True,1.0,root-service > neighbor-service > impacted-service
+3,direct_root_evidence,MEDIUM,3,2,root-service,root-service,1,True,True,1.0,root-service > neighbor-service > impacted-service
+4,multiple_impacted_services,LOW,4,2,root-service,neighbor-service,2,False,True,0.5,neighbor-service > root-service > impacted-service > impacted-service-b
+5,competing_dependencies,CRITICAL,3,1,root-service,neighbor-service,2,False,True,0.5,neighbor-service > root-service > impacted-service
+6,upstream_dependency,HIGH,3,1,root-service,root-service,1,True,True,1.0,root-service > neighbor-service > impacted-service
+7,downstream_dependent,MEDIUM,3,1,root-service,neighbor-service,2,False,True,0.5,neighbor-service > root-service > impacted-service
+8,direct_root_evidence,LOW,3,2,root-service,neighbor-service,2,False,True,0.5,neighbor-service > root-service > impacted-service
+9,multiple_impacted_services,CRITICAL,4,2,root-service,root-service,1,True,True,1.0,root-service > neighbor-service > impacted-service > impacted-service-b
+10,competing_dependencies,HIGH,3,1,root-service,neighbor-service,2,False,True,0.5,neighbor-service > root-service > impacted-service
+11,upstream_dependency,MEDIUM,3,1,root-service,neighbor-service,2,False,True,0.5,neighbor-service > root-service > impacted-service
+12,downstream_dependent,LOW,3,1,root-service,neighbor-service,3,False,True,0.3333333333333333,neighbor-service > impacted-service > root-service
+13,direct_root_evidence,CRITICAL,3,2,root-service,root-service,1,True,True,1.0,root-service > neighbor-service > impacted-service
+14,multiple_impacted_services,HIGH,4,2,root-service,root-service,1,True,True,1.0,root-service > neighbor-service > impacted-service > impacted-service-b
+15,competing_dependencies,MEDIUM,3,1,root-service,neighbor-service,2,False,True,0.5,neighbor-service > root-service > impacted-service
+16,upstream_dependency,LOW,3,1,root-service,neighbor-service,3,False,True,0.3333333333333333,neighbor-service > impacted-service > root-service
+17,downstream_dependent,CRITICAL,3,1,root-service,root-service,1,True,True,1.0,root-service > neighbor-service > impacted-service
+18,direct_root_evidence,HIGH,3,2,root-service,root-service,1,True,True,1.0,root-service > neighbor-service > impacted-service
+19,multiple_impacted_services,MEDIUM,4,2,root-service,neighbor-service,2,False,True,0.5,neighbor-service > root-service > impacted-service > impacted-service-b
+20,competing_dependencies,LOW,3,1,root-service,neighbor-service,2,False,True,0.5,neighbor-service > root-service > impacted-service

@@ -1,8 +1,11 @@
+import pytest
 
+from types import SimpleNamespace
 from collections import defaultdict
 from datetime import timedelta
 from uuid import UUID
-
+from datetime import datetime, timezone
+from uuid import uuid4
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
@@ -44,6 +47,12 @@ class IncidentNotFound(Exception):
 class InvestigationNotReady(Exception):
     """Incident has insufficient evidence to investigate."""
 
+def make_anomaly(detected_at, severity="HIGH"):
+    return SimpleNamespace(
+        id=uuid4(),
+        detected_at=detected_at,
+        severity=severity,
+    )
 
 def calculate_candidate_factors(
     anomalies: list[Anomaly],
@@ -109,28 +118,27 @@ def calculate_candidate_factors(
 
     # TraceWise convention:
     # source service -> target service means source calls target.
-    if service_id in impacted_service_ids:
+
+    is_called_dependency = any(
+        edge.source_service_id in impacted_service_ids
+        and edge.target_service_id == service_id
+        for edge in dependency_edges
+    )
+
+    is_dependent_caller = any(
+        edge.target_service_id in impacted_service_ids
+        and edge.source_service_id == service_id
+        for edge in dependency_edges
+    )
+
+    if is_called_dependency:
+        dependency_score = 1.0
+    elif is_dependent_caller:
+        dependency_score = 0.6
+    elif service_id in impacted_service_ids:
         dependency_score = 0.5
     else:
-        is_called_dependency = any(
-            edge.source_service_id in impacted_service_ids
-            and edge.target_service_id == service_id
-            for edge in dependency_edges
-        )
-
-        is_dependent_caller = any(
-            edge.target_service_id in impacted_service_ids
-            and edge.source_service_id == service_id
-            for edge in dependency_edges
-        )
-
-        if is_called_dependency:
-            dependency_score = 1.0
-        elif is_dependent_caller:
-            dependency_score = 0.6
-        else:
-            dependency_score = 0.4
-
+        dependency_score = 0.4
     return {
         "temporal_precedence": round(temporal_score, 4),
         "dependency_relevance": round(dependency_score, 4),
@@ -728,3 +736,30 @@ def test_dependency_description_identifies_dependent_caller():
     )
 
     assert "calls an incident-impacted service" in description
+
+def test_impacted_called_dependency_receives_dependency_score():
+    root_id = uuid4()
+    impacted_id = uuid4()
+
+    dependency = SimpleNamespace(
+        source_service_id=impacted_id,
+        target_service_id=root_id,
+    )
+
+    anomaly = SimpleNamespace(
+        id=uuid4(),
+        detected_at=datetime.now(timezone.utc),
+        severity="HIGH",
+    )
+
+    factors = calculate_candidate_factors(
+        anomalies=[anomaly],
+        global_first_seen=anomaly.detected_at,
+        global_last_seen=anomaly.detected_at,
+        impacted_service_ids={root_id, impacted_id},
+        dependency_edges=[dependency],
+        service_id=root_id,
+        direct_anomaly_ids={anomaly.id},
+    )
+
+    assert factors["dependency_relevance"] == 1.0

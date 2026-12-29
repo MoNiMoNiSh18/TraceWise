@@ -4,7 +4,29 @@
 
 TraceWise is an early-stage cloud reliability and root-cause intelligence platform. It brings application logs, metrics, distributed traces, service relationships, anomaly detection, incident management, and explainable root-cause ranking into one investigation workflow.
 
-**Current status (27 December 2026):** The backend foundation and core reliability workflows are implemented. The React + TypeScript frontend is integrated with the live API. The latest reported full backend test run passed **89 tests**, and the frontend production build completed successfully. Advanced ML, LLM-based investigation, cloud deployment, and production operations remain future work.
+**Current status:** TraceWise includes an integrated FastAPI backend and React + TypeScript dashboard, PostgreSQL persistence, telemetry ingestion, statistical anomaly detection, incident correlation, dependency-aware root-cause ranking, and investigation workflows. The backend test suite has 89 passing tests. The root-cause ranking engine was evaluated across 20 synthetic scenarios, achieving 45% Top-1 accuracy, 100% Top-3 accuracy, and 0.7083 MRR. Advanced ML models and LLM-based investigation remain planned enhancements.
+
+## Screenshots
+
+TraceWise provides a unified dashboard for monitoring services, exploring telemetry, reviewing anomalies, and investigating incidents.
+
+### Overview Dashboard
+![TraceWise Overview](docs/screenshots/overview.png)
+
+### Telemetry Dashboard
+![Telemetry Dashboard](docs/screenshots/telemetry.png)
+
+### Anomaly Detection
+![Anomalies](docs/screenshots/anomalies.png)
+
+### Incident Management
+![Incidents](docs/screenshots/incidents.png)
+
+### Root-Cause Investigation
+![Root-Cause Investigation](docs/screenshots/investigation.png)
+
+### Service Dependencies
+![Service Dependencies](docs/screenshots/dependencies.png)
 
 ## Contents
 
@@ -377,6 +399,45 @@ The current deterministic weighted heuristic uses four factors:
 The resulting score is **not a probability** and does not establish causality. The current implementation uses direct dependency context and recorded anomaly evidence; it does not yet perform full distributed-trace causal analysis.
 
 See [docs/ROOT_CAUSE_RANKING.md](docs/ROOT_CAUSE_RANKING.md).
+
+### Root-Cause Ranking Evaluation
+
+The deterministic root-cause ranking engine was evaluated using **20 synthetic incident scenarios** covering five scenario types:
+
+- Upstream dependency
+- Downstream dependent
+- Direct root evidence
+- Multiple impacted services
+- Competing dependencies
+
+The evaluation measures whether the known root-cause service appears near the top of the ranked candidate list.
+
+| Metric | Result |
+|---|---:|
+| Total scenarios | 20 |
+| Top-1 accuracy | 45% (9/20) |
+| Top-3 accuracy | 100% (20/20) |
+| Mean Reciprocal Rank (MRR) | 0.7083 |
+
+**Metric definitions:**
+- **Top-1 accuracy:** Percentage of scenarios where the correct root-cause service is ranked first.
+- **Top-3 accuracy:** Percentage of scenarios where the correct service appears within the first three candidates.
+- **MRR:** Measures how highly the correct candidate is ranked, rewarding higher positions.
+
+The evaluation also helped identify and correct a dependency-relevance scoring issue affecting services that were both incident-impacted and called dependencies.
+
+These results are from a controlled synthetic evaluation, not a production incident dataset. They should not be interpreted as real-world root-cause prediction accuracy.
+
+Evaluation reports are generated at:
+
+- `backend/reports/root_cause_evaluation.json`
+- `backend/reports/root_cause_evaluation.csv`
+
+To reproduce the evaluation, run from the backend directory:
+
+```cmd
+python scripts\evaluate_root_cause_ranking.py
+```
 
 ### Incident lifecycle and audit history
 
